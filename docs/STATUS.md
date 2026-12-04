@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-04 (HUD text and images, dialogue boxes, pixel font, Game UI settings; free mouse cursor, fixed views and clickable things, Seated point-and-click template; Assets panel manages scripts, folders, data files and deletes; scripting language chosen in the New project form; C# gameplay scripting on .NET 10, one script API for Lua and C#; scripts in the editor: Problems panel, Scripting settings, New Lua script; Lua gameplay scripting; Play mode pause, resume and step; audio mixer and sound preview; project look shared by scenes; scene workflow: new/save as/rename/move/delete; hierarchy search, collapse and drag-and-drop; project settings panel; dockable editor panels, toolbar, snapping, asset browser; editor-only workflow: project hub, automatic asset import, Build menu; crash and bug reporting; renamed to Copperframe Engine; Milestone 6: hardening and platform evidence; all six milestones implemented, Windows 11 automated checks run on 2026-11-05, hand checks outstanding).
 
+## UI folder in Add component (2026-12-04, v0.16.1)
+
+`psx.interactable` and `psx.dialogue` moved from Behaviours > Engine >
+Interaction to a new top-level **UI** folder in the Add component menu,
+between Audio and Behaviours, with pink card edges. Any behaviour a game
+registers in a folder starting with `UI` goes there too.
+
 ## HUD elements, dialogue and the pixel font (2026-12-04, v0.16.0)
 
 Gameplay can place text and images on the HUD (`Ctx::set_hud` with

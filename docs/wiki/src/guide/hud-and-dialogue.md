@@ -8,8 +8,7 @@ look.
 
 ## Talking things (`psx.dialogue`)
 
-The no-code way: add **Add component → Behaviours → Engine → Interaction
-→ psx.dialogue** to anything with a collider. Aiming at it (or pointing at
+The no-code way: add **Add component → UI → psx.dialogue** to anything with a collider. Aiming at it (or pointing at
 it with a [free cursor](mouse-and-views.md)) shows its prompt; using it
 opens the dialogue box.
 

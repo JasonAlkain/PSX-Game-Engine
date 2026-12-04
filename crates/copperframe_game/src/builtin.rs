@@ -96,7 +96,7 @@ pub fn register(r: &mut Registry) {
         },
     );
     r.register_in(
-        "Engine/Interaction",
+        "UI",
         BehaviorDescriptor {
             kind: INTERACTABLE,
             description: "Makes this entity usable (it needs a collider): aiming at it, or \
@@ -123,7 +123,7 @@ pub fn register(r: &mut Registry) {
         },
     );
     r.register_in(
-        "Engine/Interaction",
+        "UI",
         BehaviorDescriptor {
             kind: DIALOGUE,
             description: "Talks when used (it needs a collider): aiming or pointing at it shows \
