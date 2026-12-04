@@ -1,5 +1,6 @@
 //! Behaviours provided by the engine (`psx.*`), reusable by any game.
 
+use copperframe_core::EntityId;
 use glam::{Vec2, Vec3};
 
 use crate::actions::names;
@@ -9,6 +10,12 @@ use crate::sim::{CameraState, Ctx};
 pub const PLAYER: &str = "psx.player";
 pub const CAMERA_ZONE: &str = "psx.camera_zone";
 pub const SPIN: &str = "psx.spin";
+pub const VIEW: &str = "psx.view";
+pub const INTERACTABLE: &str = "psx.interactable";
+
+/// Messages `psx.view` understands.
+pub const MSG_ACTIVATE: &str = "activate";
+pub const MSG_DEACTIVATE: &str = "deactivate";
 
 pub fn register(r: &mut Registry) {
     r.register_in(
@@ -46,6 +53,74 @@ pub fn register(r: &mut Registry) {
         )],
         create: CameraZone::create,
     });
+    r.register_in(
+        "Engine/Camera",
+        BehaviorDescriptor {
+            kind: VIEW,
+            description: "Fixed view for seated or point-and-click scenes: while active, the camera \
+                          sits at this entity looking along its -Z, the player (if any) stands \
+                          still, and (with free_cursor) the mouse cursor is shown so a click \
+                          interacts with what it points at. Activate a view with the message \
+                          \"activate\" (for example from a psx.interactable) or its input action; \
+                          \"deactivate\" returns to the player.",
+            fields: vec![
+                FieldDescriptor::bool("active", true, "the active view when the scene starts"),
+                FieldDescriptor::bool(
+                    "free_cursor",
+                    true,
+                    "show the mouse cursor and interact with what it points at; off = mouse look \
+                     with a crosshair",
+                ),
+                FieldDescriptor::number(
+                    "look_yaw",
+                    0.0,
+                    "how far the view may turn left and right (degrees); with a free cursor it \
+                     follows the cursor towards the screen edges",
+                ),
+                FieldDescriptor::number(
+                    "look_pitch",
+                    0.0,
+                    "how far the view may tilt up and down (degrees)",
+                ),
+                FieldDescriptor::number("fov", 60.0, "vertical field of view (degrees)"),
+                FieldDescriptor::number("reach", 10.0, "how far away things can be used (m)"),
+                FieldDescriptor::text(
+                    "action",
+                    "",
+                    "input action that switches to this view (add it on the Input page); empty = \
+                     none",
+                ),
+            ],
+            create: View::create,
+        },
+    );
+    r.register_in(
+        "Engine/Interaction",
+        BehaviorDescriptor {
+            kind: INTERACTABLE,
+            description: "Makes this entity usable (it needs a collider): aiming at it, or \
+                          pointing at it with a free cursor, shows the prompt, and using it shows \
+                          text, sends a message to another entity and/or logs an event.",
+            fields: vec![
+                FieldDescriptor::text("prompt", "Use", "shown while aiming or pointing at it"),
+                FieldDescriptor::text("text", "", "shown on screen when used; empty = nothing"),
+                FieldDescriptor::number("text_seconds", 3.0, "how long the text stays (s)"),
+                FieldDescriptor::entity("target", "entity that receives the message"),
+                FieldDescriptor::text(
+                    "message",
+                    MSG_ACTIVATE,
+                    "message sent to the target (\"activate\" switches to a psx.view)",
+                ),
+                FieldDescriptor::text(
+                    "event",
+                    "",
+                    "game event logged when used (headless tests can expect it); empty = none",
+                ),
+                FieldDescriptor::bool("once", false, "can only be used once"),
+            ],
+            create: Interactable::create,
+        },
+    );
     r.register_in(
         "Engine/Motion",
         BehaviorDescriptor {
@@ -151,6 +226,10 @@ impl Behavior for Player {
     }
 
     fn fixed_update(&mut self, ctx: &mut Ctx, me: Entity) {
+        if ctx.active_view().is_some() {
+            // A fixed view owns the camera; the player waits where it is.
+            return;
+        }
         let input = ctx.input().clone();
         let look: Vec2 = input.look;
         self.yaw -= look.x.to_radians();
@@ -187,7 +266,7 @@ impl Behavior for Player {
 }
 
 pub struct CameraZone {
-    camera: Option<copperframe_core::EntityId>,
+    camera: Option<EntityId>,
 }
 
 impl CameraZone {
@@ -222,6 +301,195 @@ impl Behavior for Spin {
             t.rotation =
                 (glam::Quat::from_rotation_y(self.rate * ctx.dt()) * t.rotation).normalize();
             ctx.set_local(me, t);
+        }
+    }
+}
+
+/// Largest look angle a view accepts (degrees either way).
+const MAX_VIEW_LOOK: f32 = 180.0;
+
+pub struct View {
+    start_active: bool,
+    free_cursor: bool,
+    look_yaw: f32,
+    look_pitch: f32,
+    fov: f32,
+    reach: f32,
+    action: String,
+    /// Current look offsets from the entity's direction (radians).
+    yaw: f32,
+    pitch: f32,
+    /// Whether this view was the active one last tick.
+    was_active: bool,
+}
+
+impl View {
+    fn create(p: &Params) -> Result<Box<dyn Behavior>, String> {
+        let angle = |k: &str| {
+            let v = p.number(k);
+            if (0.0..=MAX_VIEW_LOOK).contains(&v) {
+                Ok(v.to_radians())
+            } else {
+                Err(format!("{k} must be between 0 and {MAX_VIEW_LOOK} degrees"))
+            }
+        };
+        let reach = p.number("reach");
+        if reach <= 0.0 {
+            return Err("reach must be positive".into());
+        }
+        Ok(Box::new(View {
+            start_active: p.bool("active"),
+            free_cursor: p.bool("free_cursor"),
+            look_yaw: angle("look_yaw")?,
+            look_pitch: angle("look_pitch")?,
+            fov: p.number("fov").clamp(10.0, 150.0),
+            reach,
+            action: p.text("action").trim().to_owned(),
+            yaw: 0.0,
+            pitch: 0.0,
+            was_active: false,
+        }))
+    }
+
+    fn activate(&mut self, ctx: &mut Ctx, me: Entity) {
+        ctx.set_active_view(Some(me));
+        // A camera zone's override would hide the view.
+        ctx.set_camera_override(None);
+    }
+}
+
+impl Behavior for View {
+    fn start(&mut self, ctx: &mut Ctx, me: Entity) {
+        if self.start_active && ctx.active_view().is_none() {
+            self.activate(ctx, me);
+        }
+    }
+
+    fn fixed_update(&mut self, ctx: &mut Ctx, me: Entity) {
+        if !self.action.is_empty()
+            && ctx.input().pressed(&self.action)
+            && ctx.active_view() != Some(me)
+        {
+            self.activate(ctx, me);
+        }
+        let active = ctx.active_view() == Some(me);
+        if !active {
+            if self.was_active && ctx.active_view().is_none() {
+                // Deactivated back to the player: mouse look again.
+                ctx.set_cursor_free(false);
+            }
+            self.was_active = false;
+            return;
+        }
+        if !self.was_active {
+            // Newly active: start looking straight ahead.
+            self.yaw = 0.0;
+            self.pitch = 0.0;
+            ctx.set_cursor_free(self.free_cursor);
+            self.was_active = true;
+        }
+        let input = ctx.input().clone();
+        if ctx.cursor_free() {
+            // Turn towards the cursor near the screen edges, smoothly.
+            if let Some(p) = input.pointer {
+                let target_yaw = -p.x.clamp(-1.0, 1.0) * self.look_yaw;
+                let target_pitch = p.y.clamp(-1.0, 1.0) * self.look_pitch;
+                let k = (8.0 * ctx.dt()).min(1.0);
+                self.yaw += (target_yaw - self.yaw) * k;
+                self.pitch += (target_pitch - self.pitch) * k;
+            }
+        } else {
+            self.yaw = (self.yaw - input.look.x.to_radians()).clamp(-self.look_yaw, self.look_yaw);
+            self.pitch =
+                (self.pitch + input.look.y.to_radians()).clamp(-self.look_pitch, self.look_pitch);
+        }
+        let Some(world) = ctx.world_matrix(me) else {
+            return;
+        };
+        let base = CameraState::from_matrix(world, self.fov);
+        let cam = CameraState {
+            yaw: base.yaw + self.yaw,
+            pitch: (base.pitch + self.pitch).clamp(-1.55, 1.55),
+            ..base
+        };
+        ctx.set_camera(cam);
+        ctx.aim(me, cam.position, cam.forward(), self.reach);
+    }
+
+    fn on_message(&mut self, ctx: &mut Ctx, me: Entity, message: &str, _from: Option<Entity>) {
+        match message {
+            MSG_ACTIVATE => self.activate(ctx, me),
+            MSG_DEACTIVATE if ctx.active_view() == Some(me) => {
+                ctx.set_active_view(None);
+                ctx.set_cursor_free(false);
+                self.was_active = false;
+            }
+            _ => {}
+        }
+    }
+
+    fn on_destroy(&mut self, ctx: &mut Ctx, me: Entity) {
+        if ctx.active_view() == Some(me) {
+            ctx.set_active_view(None);
+            ctx.set_cursor_free(false);
+        }
+    }
+}
+
+pub struct Interactable {
+    prompt: String,
+    text: String,
+    text_seconds: f32,
+    target: Option<EntityId>,
+    message: String,
+    event: String,
+    once: bool,
+    used: bool,
+}
+
+impl Interactable {
+    fn create(p: &Params) -> Result<Box<dyn Behavior>, String> {
+        let prompt = p.text("prompt").trim().to_owned();
+        if prompt.is_empty() {
+            return Err("prompt must not be empty (it is what makes the entity usable)".into());
+        }
+        Ok(Box::new(Interactable {
+            prompt,
+            text: p.text("text").to_owned(),
+            text_seconds: p.number("text_seconds").max(0.1),
+            target: p.entity("target"),
+            message: p.text("message").trim().to_owned(),
+            event: p.text("event").trim().to_owned(),
+            once: p.bool("once"),
+            used: false,
+        }))
+    }
+}
+
+impl Behavior for Interactable {
+    fn interaction_prompt(&self) -> Option<String> {
+        (!(self.once && self.used)).then(|| self.prompt.clone())
+    }
+
+    fn on_interact(&mut self, ctx: &mut Ctx, me: Entity, _by: Entity) {
+        if self.once && self.used {
+            return;
+        }
+        self.used = true;
+        if !self.text.is_empty() {
+            ctx.show_message(self.text.clone(), self.text_seconds);
+        }
+        if !self.message.is_empty()
+            && let Some(target) = self.target.and_then(|id| ctx.find(id))
+        {
+            ctx.send(target, Some(me), self.message.clone());
+        }
+        if !self.event.is_empty() {
+            let detail = ctx.name(me);
+            ctx.log(crate::api::GameEvent::Custom {
+                name: self.event.clone(),
+                detail,
+            });
         }
     }
 }

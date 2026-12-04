@@ -34,7 +34,7 @@ separators, and may not point outside the project.
 | Format | Current | Where | Contents |
 | --- | --- | --- | --- |
 | `psx_command_batch` | 1 | Anywhere; applied with `copperframe apply` | A list of scene commands. See [Command batches](batches.md) |
-| `psx_script` | 1 | For example `scripts/*.script.json` | Input steps and expectations. See [Testing](../guide/testing.md) |
+| `psx_script` | 2 (reads 1) | For example `scripts/*.script.json` | Input steps and expectations. See [Testing](../guide/testing.md) |
 | `psx_run_report` | 1 | Standard output of headless runs, or `--report` | Ticks, outcome, events, warnings, `diagnostics` (script problems: `file`, `line`, `kind`, `entity`, `callback`, `message`, `tick`), `passed`, `failures` |
 | `psx_game_schema` | 1 | Standard output of `--schema`; cached in `.psx/game_schema.json` | The behaviour kinds a game registers (including the project's Lua scripts), with typed fields; `problems` lists scripts that did not load |
 | `psx_bench` | 1 | Standard output of `--bench`, or `--report` | Adapter, sizes, and tick/frame timing per style |

@@ -7,8 +7,9 @@
 //!
 //! 1. Behaviours that appeared since the last tick get `start`.
 //! 2. Game `fixed_update`, then every behaviour's `fixed_update`.
-//! 3. Interaction: the player's aim ray picks the interactive entity; the
-//!    interact action delivers `on_interact`.
+//! 3. Interaction: the free mouse cursor (or, while the cursor is captured,
+//!    the player's aim ray) picks the interactive entity; the interact
+//!    action delivers `on_interact`.
 //! 4. Deferred commands (spawn, despawn, messages) are applied.
 //! 5. World transforms are recomputed; kinematic bodies receive targets.
 //! 6. Physics steps; dynamic bodies write their poses back.
@@ -37,7 +38,7 @@ use copperframe_scene::{
     BodyKind, ColliderShape, Entity as SceneEntity, LightComponent, MeshComponent, MeshSource,
     Scene, ShadowComponent, Transform,
 };
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 use serde::Serialize;
 use thiserror::Error;
 
@@ -174,6 +175,15 @@ pub struct Core {
     /// Entity whose transform is the camera (fixed-camera zones).
     pub camera_override: Option<Entity>,
     pub hud: Hud,
+    /// The mouse cursor is shown and free to point at things (clicks
+    /// interact with what it is over) instead of being captured for mouse
+    /// look.
+    cursor_free: bool,
+    /// The interactive entity under the cursor (free cursor) or aim ray
+    /// this tick.
+    hovered: Option<Entity>,
+    /// The entity of the active fixed view (`psx.view`), if any.
+    active_view: Option<Entity>,
     pub state: GameState,
     events: Vec<TimedEvent>,
     commands: Vec<Cmd>,
@@ -184,6 +194,39 @@ pub struct Core {
     assets: Assets,
     scene: Option<Arc<Scene>>,
     diagnostics: Vec<ScriptDiagnostic>,
+}
+
+impl Core {
+    /// The camera as of now: the override entity's transform when set.
+    fn view_camera(&self) -> CameraState {
+        match self
+            .camera_override
+            .and_then(|e| self.world.get::<&WorldMatrix>(e).ok().map(|w| w.current))
+        {
+            Some(m) => CameraState::from_matrix(m, self.camera.fov_deg),
+            None => self.camera,
+        }
+    }
+
+    /// The player entity (`psx.player`), if there is one.
+    fn player(&self) -> Option<Entity> {
+        self.world
+            .query::<(Entity, &crate::builtin::PlayerTag)>()
+            .iter()
+            .map(|(e, _)| e)
+            .next()
+    }
+}
+
+/// Default reach of the mouse cursor when nothing set an aim distance (m).
+pub const POINTER_REACH: f32 = 100.0;
+
+/// The world-space ray from `camera` through `pointer` (normalised device
+/// coordinates) on a view of `aspect`: origin and unit direction.
+pub fn pointer_ray(camera: &CameraState, pointer: Vec2, aspect: f32) -> (Vec3, Vec3) {
+    let tan = (camera.fov_deg.to_radians() * 0.5).tan();
+    let local = Vec3::new(pointer.x * tan * aspect, pointer.y * tan, -1.0).normalize();
+    (camera.position, camera.rotation() * local)
 }
 
 /// Asset access for spawning: CPU models (for mesh colliders) and sounds.
@@ -455,6 +498,67 @@ impl Ctx<'_> {
     pub fn camera_override(&self) -> Option<Entity> {
         self.core.camera_override
     }
+
+    // --- mouse cursor -------------------------------------------------
+
+    /// Whether the mouse cursor is free (shown, pointing at things) rather
+    /// than captured for mouse look.
+    pub fn cursor_free(&self) -> bool {
+        self.core.cursor_free
+    }
+    /// Frees the cursor (`true`): it is shown, mouse look stops, and the
+    /// interact action (left click by default) uses what the cursor is
+    /// over. `false` captures it again for mouse look. Resets to captured
+    /// when a scene loads.
+    pub fn set_cursor_free(&mut self, free: bool) {
+        self.core.cursor_free = free;
+    }
+    /// The cursor position over the game view in normalised device
+    /// coordinates (x -1 left to 1 right, y -1 bottom to 1 top), or `None`
+    /// while it is captured or outside the view.
+    pub fn pointer(&self) -> Option<Vec2> {
+        if self.core.cursor_free {
+            self.input.pointer
+        } else {
+            None
+        }
+    }
+    /// The ray from the camera through the cursor: origin and unit
+    /// direction. `None` when [`Ctx::pointer`] is `None`.
+    pub fn pointer_ray(&self) -> Option<(Vec3, Vec3)> {
+        let p = self.pointer()?;
+        Some(pointer_ray(
+            &self.core.view_camera(),
+            p,
+            self.input.view_aspect(),
+        ))
+    }
+    /// The first solid collider under the cursor (any entity, interactive
+    /// or not) within `max_distance`, skipping the player's own capsule.
+    pub fn pick(&self, max_distance: f32) -> Option<RayHit<Entity>> {
+        let (origin, direction) = self.pointer_ray()?;
+        let ignore = self.core.player();
+        self.raycast(origin, direction, max_distance, ignore)
+    }
+    /// The interactive entity under the cursor (free cursor) or the
+    /// player's aim (captured cursor) as of the last interaction check
+    /// (the previous tick while behaviours update).
+    pub fn hovered(&self) -> Option<Entity> {
+        self.core.hovered
+    }
+
+    // --- fixed views --------------------------------------------------
+
+    /// The entity of the active fixed view (`psx.view`), if any. While a
+    /// view is active the player (`psx.player`) stands still and the view
+    /// owns the camera.
+    pub fn active_view(&self) -> Option<Entity> {
+        self.core.active_view
+    }
+    /// Makes `view` the active fixed view (`None`: back to the player).
+    pub fn set_active_view(&mut self, view: Option<Entity>) {
+        self.core.active_view = view;
+    }
     /// Shows `text` for `seconds`.
     pub fn show_message(&mut self, text: impl Into<String>, seconds: f32) {
         let text = text.into();
@@ -707,6 +811,9 @@ impl Simulation {
                 camera,
                 camera_override: None,
                 hud: Hud::default(),
+                cursor_free: false,
+                hovered: None,
+                active_view: None,
                 state: GameState::new(),
                 events: Vec::new(),
                 commands: Vec::new(),
@@ -762,6 +869,18 @@ impl Simulation {
     }
     pub fn hud(&self) -> &Hud {
         &self.core.hud
+    }
+    /// Whether gameplay asked for a free mouse cursor ([`Ctx::set_cursor_free`]).
+    pub fn cursor_free(&self) -> bool {
+        self.core.cursor_free
+    }
+    /// The interactive entity under the cursor or aim after the last tick.
+    pub fn hovered(&self) -> Option<Entity> {
+        self.core.hovered
+    }
+    /// The active fixed view, if any.
+    pub fn active_view(&self) -> Option<Entity> {
+        self.core.active_view
     }
     pub fn state(&self) -> &GameState {
         &self.core.state
@@ -844,16 +963,7 @@ impl Simulation {
     }
 
     fn current_camera(&self) -> CameraState {
-        match self.core.camera_override.and_then(|e| {
-            self.core
-                .world
-                .get::<&WorldMatrix>(e)
-                .ok()
-                .map(|w| w.current)
-        }) {
-            Some(m) => CameraState::from_matrix(m, self.core.camera.fov_deg),
-            None => self.core.camera,
-        }
+        self.core.view_camera()
     }
 
     /// Visible meshes with their last two world matrices.
@@ -1014,6 +1124,9 @@ impl Simulation {
         self.core.audio.clear_emitters();
         self.core.camera_override = None;
         self.core.hud = Hud::default();
+        self.core.cursor_free = false;
+        self.core.hovered = None;
+        self.core.active_view = None;
         self.slots.clear();
         self.core.commands.clear();
         self.core.order_dirty = true;
@@ -1211,6 +1324,12 @@ impl Simulation {
             }
             if self.core.camera_override == Some(e) {
                 self.core.camera_override = None;
+            }
+            if self.core.active_view == Some(e) {
+                self.core.active_view = None;
+            }
+            if self.core.hovered == Some(e) {
+                self.core.hovered = None;
             }
             let _ = self.core.world.despawn(e);
         }
@@ -1443,14 +1562,39 @@ impl Simulation {
         }
     }
 
+    /// Finds the interactive entity under the free cursor, or along the
+    /// aim ray when the cursor is captured, shows its prompt and delivers
+    /// the interact action to it.
     fn resolve_interaction(&mut self, input: &ActionState) {
-        let Some(aim) = self.core.aim else { return };
+        self.core.hovered = None;
+        let aim = self.core.aim;
+        let pointer = if self.core.cursor_free {
+            input.pointer
+        } else {
+            None
+        };
+        let ray = match (pointer, aim) {
+            (Some(p), _) => {
+                let (origin, direction) =
+                    pointer_ray(&self.core.view_camera(), p, input.view_aspect());
+                let by = aim.map(|a| a.by).or_else(|| self.core.player());
+                let reach = aim.map_or(POINTER_REACH, |a| a.max_distance);
+                Some((by, origin, direction, reach))
+            }
+            // A free cursor outside the view points at nothing.
+            (None, _) if self.core.cursor_free => None,
+            (None, Some(a)) => Some((Some(a.by), a.origin, a.direction, a.max_distance)),
+            (None, None) => None,
+        };
+        let Some((by, origin, direction, reach)) = ray else {
+            return;
+        };
         let hit = {
             let ctx = Ctx {
                 core: &mut self.core,
                 input,
             };
-            ctx.raycast(aim.origin, aim.direction, aim.max_distance, Some(aim.by))
+            ctx.raycast(origin, direction, reach, by)
         };
         let Some(hit) = hit else { return };
         // The hit entity or its nearest ancestor with a prompt.
@@ -1471,20 +1615,25 @@ impl Simulation {
         let Some((target, prompt)) = found else {
             return;
         };
-        let key = crate::actions::Bindings::default()
-            .buttons(names::INTERACT)
-            .first()
-            .map(|b| b.label())
-            .unwrap_or_default();
+        self.core.hovered = Some(target);
+        let key = if pointer.is_some() {
+            // The cursor itself shows what a click does.
+            String::new()
+        } else {
+            crate::actions::Bindings::default()
+                .buttons(names::INTERACT)
+                .first()
+                .map(|b| b.label())
+                .unwrap_or_default()
+        };
         self.core.hud.prompt = Some(if key.is_empty() {
             prompt
         } else {
             format!("[{key}] {prompt}")
         });
         if input.pressed(names::INTERACT) {
-            self.core
-                .commands
-                .push(Cmd::Interact { target, by: aim.by });
+            let by = by.unwrap_or(target);
+            self.core.commands.push(Cmd::Interact { target, by });
         }
     }
 

@@ -610,7 +610,14 @@ Named actions (`move_forward`, `move_back`, `move_left`, `move_right`,
 mouse buttons in `<project>/input.json` (`psx_input` v1). The player's
 `settings.json` may overlay user bindings. Mouse look uses raw device
 motion while the cursor is captured; sensitivity and invert-Y are user
-settings. Losing focus releases the cursor and pauses. Gamepads are not
+settings. Gameplay may free the cursor (`Ctx::set_cursor_free`); the
+player window then releases the grab, ignores mouse motion, and gives each
+tick `ActionState::pointer`: the cursor over the composited 3D view in
+normalised device coordinates (x right, y up, -1..1) plus the view's
+aspect, so the simulation can build the ray through it
+(`sim::pointer_ray`) without knowing about windows. With a free cursor,
+tick step 3 casts that ray instead of the aim ray; headless scripts set
+`pointer` per step. Losing focus releases the cursor and pauses. Gamepads are not
 supported yet.
 
 ### Audio

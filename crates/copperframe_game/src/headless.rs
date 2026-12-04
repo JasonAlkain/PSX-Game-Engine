@@ -2,7 +2,7 @@
 //! driven by an input script, producing a JSON report. Used by `copperframe
 //! test-scene`, CI and automated agents.
 //!
-//! Script (`psx_script` v1):
+//! Script (`psx_script` v2; v1 files are read unchanged):
 //! ```json
 //! {
 //!   "format": "psx_script", "version": 1,
@@ -17,7 +17,10 @@
 //! }
 //! ```
 //! `press` applies on the step's first tick only; `look` (degrees, +x right,
-//! +y up) applies on every tick of the step. Each expected event is a
+//! +y up) applies on every tick of the step. `pointer` (version 2) puts the
+//! mouse cursor at `[x, y]` in normalised device coordinates (-1..1, +y
+//! up, on a 4:3 view) for every tick of the step; it only matters while
+//! gameplay has freed the cursor (`set_cursor_free`, or a `psx.view`). Each expected event is a
 //! partial object: it matches an event whose fields include all of its
 //! fields. The run stops early when the game finishes or quits.
 
@@ -28,7 +31,7 @@ use crate::actions::ActionState;
 use crate::sim::{Outcome, Simulation};
 
 pub const SCRIPT_FORMAT: &str = "psx_script";
-pub const SCRIPT_VERSION: u32 = 1;
+pub const SCRIPT_VERSION: u32 = 2;
 pub const REPORT_FORMAT: &str = "psx_run_report";
 /// Upper bound on scripted ticks (about 2.8 hours of game time).
 pub const MAX_TICKS: u64 = 600_000;
@@ -44,6 +47,9 @@ pub struct Step {
     pub press: Vec<String>,
     #[serde(default)]
     pub look: [f32; 2],
+    /// Cursor position for the step (version 2); `None` = not over the view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<[f32; 2]>,
 }
 
 fn one() -> u64 {
@@ -104,6 +110,14 @@ impl Script {
             if !st.look.iter().all(|v| v.is_finite()) {
                 return Err("look values must be finite".into());
             }
+            if let Some(p) = st.pointer {
+                if s.version < 2 {
+                    return Err("`pointer` needs script version 2".into());
+                }
+                if !p.iter().all(|v| v.is_finite() && (-1.0..=1.0).contains(v)) {
+                    return Err("pointer values must be between -1 and 1".into());
+                }
+            }
         }
         Ok(s)
     }
@@ -133,6 +147,7 @@ pub fn run(sim: &mut Simulation, script: &Script) -> Value {
         let hold: Vec<&str> = st.hold.iter().map(String::as_str).collect();
         let press: Vec<&str> = st.press.iter().map(String::as_str).collect();
         let look = glam::Vec2::from(st.look);
+        let pointer = st.pointer.map(glam::Vec2::from);
         for i in 0..st.ticks {
             if sim.outcome().is_some() {
                 break 'steps;
@@ -141,7 +156,8 @@ pub fn run(sim: &mut Simulation, script: &Script) -> Value {
                 ActionState::scripted(&hold, &press, look)
             } else {
                 ActionState::scripted(&hold, &[], look)
-            };
+            }
+            .with_pointer(pointer, 4.0 / 3.0);
             sim.tick(&input);
             events.extend(sim.take_events());
         }
@@ -218,6 +234,20 @@ mod tests {
         );
         assert!(Script::parse(r#"{"format":"x","version":1}"#).is_err());
         assert!(Script::parse(r#"{"format":"psx_script","version":9}"#).is_err());
+        assert!(
+            Script::parse(
+                r#"{"format":"psx_script","version":2,"steps":[{"pointer":[0.5,-0.25]}]}"#
+            )
+            .is_ok()
+        );
+        assert!(
+            Script::parse(r#"{"format":"psx_script","version":1,"steps":[{"pointer":[0,0]}]}"#)
+                .is_err()
+        );
+        assert!(
+            Script::parse(r#"{"format":"psx_script","version":2,"steps":[{"pointer":[2,0]}]}"#)
+                .is_err()
+        );
         assert!(
             Script::parse(r#"{"format":"psx_script","version":1,"steps":[{"tick":3}]}"#).is_err()
         );

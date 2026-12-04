@@ -65,6 +65,7 @@ exist yet, or must be empty.
 | --- | --- |
 | **Empty** | One scene with no entities |
 | **Starter scene** | A floor, a spinning cube and a first-person player. Press **Play** and walk around immediately |
+| **Seated point-and-click** | A desk you sit at, with a terminal and a note to click with the mouse cursor and two fixed views. No code; see [Mouse cursor and fixed views](mouse-and-views.md) |
 | **The Lever Room demo** | A copy of the example game: its models, textures, sounds, scene, test script and Rust gameplay code |
 
 ### Choosing a gameplay language
@@ -118,7 +119,7 @@ The hub does the same as these commands, which stay available for scripts
 and automation:
 
 ```sh
-copperframe new my_game --name "My Game" --template starter   # or empty, lever-room; --no-game; --scripting csharp
+copperframe new my_game --name "My Game" --template starter   # or empty, seated, lever-room; --no-game; --scripting csharp
 cargo editor my_game                                           # open a project directly, skipping the hub
 ```
 

@@ -55,8 +55,9 @@ enum Cmd {
         dir: PathBuf,
         #[arg(long)]
         name: Option<String>,
-        /// What the project starts with: empty, starter (a playable scene)
-        /// or lever-room (a copy of the example project).
+        /// What the project starts with: empty, starter (a playable scene),
+        /// seated (a desk with fixed views and things to click), or lever-room
+        /// (a copy of the example project).
         #[arg(long, default_value = "starter")]
         template: String,
         /// Do not create the Rust game crate (`game/`); the project then
