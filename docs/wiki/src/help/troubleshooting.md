@@ -55,9 +55,11 @@ material, or turn affine UVs off in the style.
 **Geometry jitters.** That is vertex snapping. Lower `vertex_snap.grid` or
 `strength`, or turn it off.
 
-**The image is small with black bars.** Integer scaling picks the largest
-whole-number scale that fits. Switch `presentation.scaling` to `fit`, or
-make the window a multiple of the internal resolution.
+**The image is small with black bars.** The project has **Fill window**
+turned off (Project settings > Window), so the picture keeps the style's
+fixed internal size. Turn Fill window on to cover the whole window, or keep
+it off and switch `presentation.scaling` to `fit`, or make the window a
+multiple of the internal resolution.
 
 ## Scenes and the editor
 

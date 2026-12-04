@@ -15,6 +15,8 @@
 //! one internal pixel and is ignored.
 
 use copperframe_core::RetroStyle;
+use copperframe_core::style::ScaleMode;
+use copperframe_render::layout::place;
 use copperframe_render::{Camera, Rect, ViewLayout};
 use copperframe_scene::CameraStart;
 use glam::{Mat4, Vec2, Vec3, Vec4Swizzles};
@@ -28,7 +30,8 @@ pub enum ViewFrame {
     #[default]
     Fill,
     /// Exactly what the game's window shows: the style's internal size and
-    /// fit policy, with bars around it.
+    /// fit policy with bars around it or, when the project fills the window,
+    /// the picture the game renders at the project's window size.
     Game,
 }
 
@@ -44,25 +47,32 @@ pub struct ViewportGeometry {
 }
 
 impl ViewportGeometry {
-    pub fn new(panel: Rect, style: &RetroStyle, frame: ViewFrame) -> Option<Self> {
-        if frame == ViewFrame::Fill {
-            if panel.is_empty() {
-                return None;
+    /// `game_window` is the project's window size when the game fills its
+    /// window (Project Settings > Window > Fill window), or `None` when it
+    /// uses the style's fixed frame with bars.
+    pub fn new(
+        panel: Rect,
+        style: &RetroStyle,
+        frame: ViewFrame,
+        game_window: Option<(u32, u32)>,
+    ) -> Option<Self> {
+        let layout = match (frame, game_window) {
+            (ViewFrame::Fill, _) => ViewLayout::fill((panel.width, panel.height), style)?,
+            (ViewFrame::Game, None) => ViewLayout::for_style((panel.width, panel.height), style)?,
+            (ViewFrame::Game, Some(window)) => {
+                // What the game renders in a window of that size, scaled to
+                // fit the panel with bars.
+                let internal = ViewLayout::fill(window, style)?.internal;
+                let placement = place((panel.width, panel.height), internal, ScaleMode::Fit);
+                if placement.rect.is_empty() {
+                    return None;
+                }
+                ViewLayout {
+                    internal,
+                    placement,
+                }
             }
-            // Keep at least the style's line count, in whole-number blocks.
-            let internal = if style.low_res.enabled {
-                let scale = (panel.height / style.low_res.height.max(1)).max(1);
-                (panel.width.div_ceil(scale), panel.height.div_ceil(scale))
-            } else {
-                (panel.width, panel.height)
-            };
-            return Some(Self {
-                panel,
-                internal,
-                image: panel,
-            });
-        }
-        let layout = ViewLayout::for_style((panel.width, panel.height), style)?;
+        };
         let r = layout.placement.rect;
         Some(Self {
             panel,
@@ -224,7 +234,7 @@ mod tests {
             width: 1000,
             height: 600,
         };
-        let g = ViewportGeometry::new(panel, &RetroStyle::ps1(), ViewFrame::Game).unwrap();
+        let g = ViewportGeometry::new(panel, &RetroStyle::ps1(), ViewFrame::Game, None).unwrap();
         let cam = Camera {
             position: Vec3::new(0.0, 0.0, 5.0),
             ..Camera::default()
@@ -241,7 +251,7 @@ mod tests {
             height: 740,
         };
         let style = RetroStyle::ps1();
-        let g = ViewportGeometry::new(panel, &style, ViewFrame::Fill).unwrap();
+        let g = ViewportGeometry::new(panel, &style, ViewFrame::Fill, None).unwrap();
         assert_eq!(g.image, panel, "no bars");
         // 740 lines hold 240 three times.
         assert_eq!(g.internal, (456, 247));
@@ -255,16 +265,34 @@ mod tests {
             width: 300,
             ..panel
         };
-        let g = ViewportGeometry::new(small, &style, ViewFrame::Fill).unwrap();
+        let g = ViewportGeometry::new(small, &style, ViewFrame::Fill, None).unwrap();
         assert_eq!(g.internal, (300, 100));
         // Low resolution off: native pixels.
         let mut native = style.clone();
         native.low_res.enabled = false;
-        let g = ViewportGeometry::new(panel, &native, ViewFrame::Fill).unwrap();
+        let g = ViewportGeometry::new(panel, &native, ViewFrame::Fill, None).unwrap();
         assert_eq!(g.internal, (1366, 740));
         // No area: nothing to draw.
         let empty = Rect { width: 0, ..panel };
-        assert!(ViewportGeometry::new(empty, &style, ViewFrame::Fill).is_none());
+        assert!(ViewportGeometry::new(empty, &style, ViewFrame::Fill, None).is_none());
+    }
+
+    #[test]
+    fn game_frame_shows_the_filled_window_picture() {
+        let panel = Rect {
+            x: 0,
+            y: 0,
+            width: 1000,
+            height: 1000,
+        };
+        let style = RetroStyle::ps1();
+        // A 1280x720 game window renders 427x240; the panel shows it
+        // full width with bars above and below.
+        let g = ViewportGeometry::new(panel, &style, ViewFrame::Game, Some((1280, 720))).unwrap();
+        assert_eq!(g.internal, (427, 240));
+        assert_eq!(g.image.width, 1000);
+        assert!(g.image.height < 1000 && g.image.y > 0);
+        assert!((g.aspect() - 1280.0 / 720.0).abs() < 0.01);
     }
 
     #[test]
@@ -275,7 +303,7 @@ mod tests {
             width: 900,
             height: 500,
         };
-        let g = ViewportGeometry::new(panel, &RetroStyle::ps1(), ViewFrame::Fill).unwrap();
+        let g = ViewportGeometry::new(panel, &RetroStyle::ps1(), ViewFrame::Fill, None).unwrap();
         let corner = g.pixel_to_ndc(Vec2::new(10.0, 20.0)).unwrap();
         assert!(corner.abs_diff_eq(Vec2::new(-1.0, 1.0), 1e-6));
         let cam = Camera {

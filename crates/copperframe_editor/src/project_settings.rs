@@ -309,6 +309,16 @@ impl ProjectSettingsPanel {
         }
     }
 
+    /// The game window size when the project fills the window, for the
+    /// viewport's Game frame (the draft's while the panel has unsaved edits).
+    pub fn game_window(&self, session: &EditorSession) -> Option<(u32, u32)> {
+        let d = match &self.draft {
+            Some(d) => &d.file.display,
+            None => &session.project.file.display,
+        };
+        d.fill_window.then_some((d.width, d.height))
+    }
+
     /// The Look page: the player's PS1/PS2 choice, the project look, and
     /// which scenes use it.
     fn look(&mut self, ui: &mut egui::Ui, session: &mut EditorSession, draft: &mut Draft) {
@@ -1012,6 +1022,10 @@ fn display(ui: &mut egui::Ui, d: &mut DisplaySettings) {
             ui.label("Vertical sync");
             ui.checkbox(&mut d.vsync, "");
             ui.end_row();
+            ui.label("Fill window");
+            ui.checkbox(&mut d.fill_window, "")
+                .on_hover_text("The game view covers the window at any size, with no black bars");
+            ui.end_row();
         });
     ui.add_space(6.0);
     hint(
@@ -1019,6 +1033,17 @@ fn display(ui: &mut egui::Ui, d: &mut DisplaySettings) {
         "The size of the game window, in points (it scales with the desktop). Fullscreen and \
          vsync are where a new player starts; they can change them in the game's settings. \
          The low internal resolution is part of each scene's style (Scene settings).",
+    );
+    hint(
+        ui,
+        if d.fill_window {
+            "Fill window: the picture covers the window or screen with no black bars. It keeps \
+             about the style's line count in whole-number pixel blocks and widens with the \
+             window, so wide screens see more at the sides. The field of view is unchanged."
+        } else {
+            "The picture keeps the style's internal size (4:3 for the presets), scaled up and \
+             centred with black bars when the window has another shape."
+        },
     );
 }
 

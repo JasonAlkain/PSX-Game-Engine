@@ -33,8 +33,9 @@ pub use crate::project_settings::{
 pub const PROJECT_FILE: &str = "project.json";
 pub const PROJECT_FORMAT: &str = "psx_project";
 /// Version 2 added the `display`, `style`, `build` and `physics` sections;
-/// 3 `style.look`; 4 `audio`; 5 `scripting`; 6 `scripting.csharp`; 7 `ui`.
-pub const PROJECT_VERSION: u32 = 7;
+/// 3 `style.look`; 4 `audio`; 5 `scripting`; 6 `scripting.csharp`; 7 `ui`;
+/// 8 `display.fill_window`.
+pub const PROJECT_VERSION: u32 = 8;
 pub const ASSETS_DIR: &str = "assets";
 pub const SCENES_DIR: &str = "scenes";
 pub const LOCK_FILE: &str = ".psx/editor.lock";
@@ -1220,7 +1221,7 @@ mod tests {
         p.file.build.export_dir = "../builds/room".into();
         p.save().unwrap();
         let text = std::fs::read_to_string(root.join(PROJECT_FILE)).unwrap();
-        assert!(text.contains("\"version\": 7") && text.contains("\"look\""));
+        assert!(text.contains("\"version\": 8") && text.contains("\"look\""));
         assert!(text.contains("\"audio\"") && text.contains("\"scripting\""));
         let again = Project::open(&root).unwrap();
         p.file.version = PROJECT_VERSION;
@@ -1272,7 +1273,7 @@ mod tests {
         );
         p.save().unwrap();
         let text = std::fs::read_to_string(root.join(PROJECT_FILE)).unwrap();
-        assert!(text.contains("\"version\": 7") && text.contains("\"scripting\""));
+        assert!(text.contains("\"version\": 8") && text.contains("\"scripting\""));
         let again = Project::open(&root).unwrap();
         assert_eq!(again.file.scripting, p.file.scripting);
         std::fs::remove_dir_all(&root).unwrap();
@@ -1328,13 +1329,13 @@ mod tests {
         // So does a newer version.
         let text = std::fs::read_to_string(root.join(PROJECT_FILE))
             .unwrap()
-            .replace("\"version\": 7", "\"version\": 8");
+            .replace("\"version\": 8", "\"version\": 9");
         std::fs::write(root.join(PROJECT_FILE), text).unwrap();
         assert!(
             Project::open(&root)
                 .unwrap_err()
                 .to_string()
-                .contains("version 8")
+                .contains("version 9")
         );
         std::fs::remove_dir_all(&root).unwrap();
     }

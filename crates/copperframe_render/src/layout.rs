@@ -12,6 +12,12 @@
 //! The area outside the rectangle is cleared to black (letterbox/pillarbox).
 //! When low-resolution rendering is off, the scene renders at the native size
 //! of the fitted rectangle instead.
+//!
+//! [`ViewLayout::fill`] is the other policy: the image covers the whole
+//! window. The internal height stays near the style's line count (the
+//! largest whole-number scale that keeps at least that many lines) and the
+//! internal width follows the window's shape, so a wider window shows more
+//! at the sides with the same vertical field of view.
 
 use copperframe_core::RetroStyle;
 use copperframe_core::style::ScaleMode;
@@ -139,6 +145,54 @@ impl ViewLayout {
     }
 }
 
+impl ViewLayout {
+    /// Lays out a view that covers the whole `target` area (no bars).
+    ///
+    /// With low resolution on, every internal pixel becomes an `N`×`N` block,
+    /// where `N` is the largest whole number that still gives at least the
+    /// style's line count (at least 1). The internal size is the target
+    /// divided by `N`, rounded up, so when the target is not a multiple of
+    /// `N` the last block in a row or column is at most one window pixel
+    /// short. With low resolution off the scene renders at the target size.
+    /// Returns `None` while the window has no area (minimized).
+    pub fn fill(target: (u32, u32), style: &RetroStyle) -> Option<ViewLayout> {
+        let (tw, th) = target;
+        if tw == 0 || th == 0 {
+            return None;
+        }
+        let scale = if style.low_res.enabled {
+            (th / style.low_res.height.max(1)).max(1)
+        } else {
+            1
+        };
+        let limit = copperframe_core::style::MAX_INTERNAL_DIMENSION;
+        let internal = (tw.div_ceil(scale).min(limit), th.div_ceil(scale).min(limit));
+        let exact = internal.0 * scale == tw && internal.1 * scale == th;
+        Some(ViewLayout {
+            internal,
+            placement: Placement {
+                rect: Rect {
+                    x: 0,
+                    y: 0,
+                    width: tw,
+                    height: th,
+                },
+                integer_scale: exact.then_some(scale),
+            },
+        })
+    }
+
+    /// [`ViewLayout::fill`] when `fill` is true, otherwise
+    /// [`ViewLayout::for_style`].
+    pub fn choose(target: (u32, u32), style: &RetroStyle, fill: bool) -> Option<ViewLayout> {
+        if fill {
+            Self::fill(target, style)
+        } else {
+            Self::for_style(target, style)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,6 +282,78 @@ mod tests {
         assert_eq!(l.internal, (960, 720));
         assert_eq!(l.placement.rect.width, 960);
         assert!(ViewLayout::for_style((0, 720), &style).is_none());
+    }
+
+    #[test]
+    fn fill_covers_the_window_with_whole_blocks() {
+        let style = RetroStyle::ps1();
+        // 1080p: 4x blocks, 270 lines, 16:9 internal image, no bars.
+        let l = ViewLayout::fill((1920, 1080), &style).unwrap();
+        assert_eq!(l.internal, (480, 270));
+        assert_eq!(l.placement.integer_scale, Some(4));
+        assert_eq!(
+            l.placement.rect,
+            Rect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080
+            }
+        );
+        // 1440p and 4K keep exactly 240 lines.
+        assert_eq!(
+            ViewLayout::fill((2560, 1440), &style).unwrap().internal,
+            (427, 240)
+        );
+        assert_eq!(
+            ViewLayout::fill((3840, 2160), &style).unwrap().internal,
+            (427, 240)
+        );
+        // Ultrawide widens without a cap.
+        assert_eq!(
+            ViewLayout::fill((3440, 1440), &style).unwrap().internal,
+            (574, 240)
+        );
+        // 4:3 windows match the authored size exactly.
+        let l = ViewLayout::fill((1280, 960), &style).unwrap();
+        assert_eq!(l.internal, (320, 240));
+        assert_eq!(l.placement.integer_scale, Some(4));
+    }
+
+    #[test]
+    fn fill_handles_small_odd_and_empty_windows() {
+        let style = RetroStyle::ps1();
+        // Smaller than the line count: one window pixel per internal pixel.
+        let l = ViewLayout::fill((200, 150), &style).unwrap();
+        assert_eq!(l.internal, (200, 150));
+        // Not a multiple of the scale: rounds up, rect still covers the window.
+        let l = ViewLayout::fill((1366, 768), &style).unwrap();
+        assert_eq!(l.internal, (456, 256));
+        assert_eq!(l.placement.integer_scale, None);
+        assert_eq!(
+            (l.placement.rect.width, l.placement.rect.height),
+            (1366, 768)
+        );
+        assert!(ViewLayout::fill((0, 720), &style).is_none());
+        assert!(ViewLayout::fill((720, 0), &style).is_none());
+    }
+
+    #[test]
+    fn fill_at_native_resolution_uses_the_window_size() {
+        let mut style = RetroStyle::ps1();
+        style.low_res.enabled = false;
+        let l = ViewLayout::fill((1920, 1080), &style).unwrap();
+        assert_eq!(l.internal, (1920, 1080));
+        assert_eq!(l.placement.integer_scale, Some(1));
+    }
+
+    #[test]
+    fn choose_picks_the_policy() {
+        let style = RetroStyle::ps1();
+        let fill = ViewLayout::choose((1920, 1080), &style, true).unwrap();
+        let fit = ViewLayout::choose((1920, 1080), &style, false).unwrap();
+        assert_eq!(fill.placement.rect.width, 1920);
+        assert_eq!(fit.internal, (320, 240));
     }
 
     #[test]

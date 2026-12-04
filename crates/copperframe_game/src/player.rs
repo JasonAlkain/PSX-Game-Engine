@@ -890,7 +890,8 @@ impl Running {
             fov_y: cam.fov_deg.to_radians(),
             ..Camera::default()
         };
-        let layout = ViewLayout::for_style(output_size, &style);
+        let fill = self.sim.project().file.display.fill_window;
+        let layout = ViewLayout::choose(output_size, &style, fill);
         self.view_rect = layout.map(|l| {
             let r = l.placement.rect;
             [r.x as f32, r.y as f32, r.width as f32, r.height as f32]

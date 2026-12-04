@@ -648,8 +648,9 @@ impl Running {
             .viewport
             .filter(|_| self.workspace.is_some())
             .and_then(|panel| {
-                let frame = self.workspace.as_ref()?.ui.prefs.frame;
-                ViewportGeometry::new(panel, &style, frame)
+                let ws = self.workspace.as_ref()?;
+                let game_window = ws.ui.project_settings.game_window(&ws.session);
+                ViewportGeometry::new(panel, &style, ws.ui.prefs.frame, game_window)
             });
         let mut stats = (0usize, 0u64);
         let view_ok = geometry.is_some_and(|g| {
