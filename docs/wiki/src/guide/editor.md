@@ -206,7 +206,7 @@ component** button.
 
 Each component is a card. Its coloured left edge tells you which folder of
 the Add component menu it comes from (copper for Rendering, yellow for
-Lighting, green for Physics, blue for Audio, violet for Behaviours).
+Lighting, green for Physics, blue for Audio, pink for UI, violet for Behaviours).
 
 | In the card header | What it does |
 | --- | --- |
@@ -229,6 +229,7 @@ each frame, so put the one that should act first higher up.
 | Lighting | **Point light**, **Blob shadow** |
 | Physics | **Collider** (sized to fit the mesh) |
 | Audio | **Audio source** (pick a sound from `assets/`) |
+| UI | **Interactable** (`psx.interactable`) and **Dialogue** (`psx.dialogue`), plus any behaviour the game files in a `UI` folder |
 | Behaviours | The game's behaviours, in the folders the game files them in (see [Behaviours and game code](behaviours.md#folders-in-the-add-component-menu)), plus **Reload behaviour kinds**. Lua and C# scripts are under **Scripts**, with **New script…** |
 
 Type in the search field at the top to list every match instead, with its

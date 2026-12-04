@@ -129,7 +129,9 @@ r.register_in("Puzzles/Doors", BehaviorDescriptor {
 Kinds registered with plain `register` are listed directly under
 Behaviours. The engine's own kinds are in **Engine** (`Engine/Player`,
 `Engine/Camera`, `Engine/Motion`), and the Lever Room files its kinds under
-**Lever Room**. The folder is only for the menu: scenes still name the kind,
+**Lever Room**. A folder that starts with `UI` (like `UI` or `UI/Menus`) is
+listed in its own top-level **UI** folder, between Audio and Behaviours,
+where the engine's `psx.interactable` and `psx.dialogue` are. The folder is only for the menu: scenes still name the kind,
 so you can move a kind between folders without touching any scene. The
 `--schema` output carries it as an optional `folder` on each behaviour.
 

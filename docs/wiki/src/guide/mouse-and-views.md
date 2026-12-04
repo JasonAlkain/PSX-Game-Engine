@@ -39,7 +39,7 @@ returns control to the player.
 
 ## Clickable things (`psx.interactable`)
 
-Add **Engine → Interaction → psx.interactable** to anything the player
+Add **UI → psx.interactable** to anything the player
 should be able to use, and give it a **collider** (the cursor and the aim
 ray hit colliders, not meshes). Pointing at it shows its prompt beside
 the cursor and turns the cursor into a hand; a left click (the `interact`

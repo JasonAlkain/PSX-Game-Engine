@@ -29,6 +29,7 @@ enum Group {
     Lighting,
     Physics,
     Audio,
+    Ui,
     Behaviours,
 }
 
@@ -39,6 +40,7 @@ impl Group {
             Group::Lighting => "Lighting",
             Group::Physics => "Physics",
             Group::Audio => "Audio",
+            Group::Ui => UI_FOLDER,
             Group::Behaviours => "Behaviours",
         }
     }
@@ -49,18 +51,58 @@ impl Group {
             Group::Lighting => Color32::from_rgb(232, 196, 92),
             Group::Physics => Color32::from_rgb(110, 196, 120),
             Group::Audio => Color32::from_rgb(98, 166, 230),
+            Group::Ui => Color32::from_rgb(232, 132, 150),
             Group::Behaviours => Color32::from_rgb(178, 132, 222),
         }
     }
 
-    fn of(key: &str) -> Group {
+    /// The group of the component `key`. A behaviour is in UI when the
+    /// game registered it in a `UI` folder (`schema` is the game's
+    /// behaviour schema, when known).
+    fn of(key: &str, schema: Option<&serde_json::Value>) -> Group {
         match key {
             component_key::MESH | component_key::ANIMATOR => Group::Rendering,
             component_key::LIGHT | component_key::SHADOW => Group::Lighting,
             component_key::COLLIDER | component_key::RIGIDBODY => Group::Physics,
             component_key::AUDIO => Group::Audio,
-            _ => Group::Behaviours,
+            _ => {
+                let ui = component_key::behavior_kind(key).is_some_and(|kind| {
+                    schema.is_some_and(|s| {
+                        gameplay::behavior_kinds(s)
+                            .iter()
+                            .any(|(k, folder, _)| k == kind && menu_path(folder)[0] == UI_FOLDER)
+                    })
+                });
+                if ui { Group::Ui } else { Group::Behaviours }
+            }
         }
+    }
+}
+
+/// Top-level Add component folder for behaviours registered in a folder
+/// whose first part is `UI` (dialogue, prompts and the like).
+const UI_FOLDER: &str = "UI";
+
+/// Where a behaviour registered in `folder` goes in the Add component
+/// menu: `UI/...` folders get their own top-level UI folder, everything
+/// else sits under Behaviours.
+fn menu_path(folder: &str) -> Vec<&str> {
+    let parts: Vec<&str> = folder
+        .split('/')
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+        .collect();
+    if parts
+        .first()
+        .is_some_and(|f| f.eq_ignore_ascii_case(UI_FOLDER))
+    {
+        let mut path = vec![UI_FOLDER];
+        path.extend(&parts[1..]);
+        path
+    } else {
+        let mut path = vec!["Behaviours"];
+        path.extend(parts);
+        path
     }
 }
 
@@ -168,7 +210,8 @@ pub fn components(
         if !entity.has_component(key) {
             continue;
         }
-        card(ui, i, keys.len(), key, &entity, &mut action, |ui| {
+        let group = Group::of(key, tools.schema());
+        card(ui, i, keys.len(), key, group, &entity, &mut action, |ui| {
             body(ui, session, resources, tools, &entity, key);
         });
         ui.add_space(4.0);
@@ -225,16 +268,17 @@ fn body(
 
 /// One component card: a coloured edge, a header (collapse toggle, drag
 /// handle and title, move and remove buttons) and the editor body.
+#[allow(clippy::too_many_arguments)]
 fn card(
     ui: &mut egui::Ui,
     index: usize,
     count: usize,
     key: &str,
+    group: Group,
     entity: &Entity,
     action: &mut Option<CardAction>,
     add_body: impl FnOnce(&mut egui::Ui),
 ) {
-    let group = Group::of(key);
     let card_id = Id::unique(("component-card", entity.id, key));
     let frame = egui::Frame::new()
         .fill(ui.visuals().faint_bg_color)
@@ -608,9 +652,12 @@ fn entries(
     // Behaviours, in the folders the game registered them in.
     match tools.schema() {
         Some(schema) => {
-            for (kind, folder, description) in gameplay::behavior_kinds(schema) {
-                let mut path = vec!["Behaviours"];
-                path.extend(folder.split('/').map(str::trim).filter(|f| !f.is_empty()));
+            // UI behaviours first, so the UI folder sits between Audio
+            // and Behaviours.
+            let mut kinds = gameplay::behavior_kinds(schema);
+            kinds.sort_by_key(|(_, folder, _)| menu_path(folder)[0] != UI_FOLDER);
+            for (kind, folder, description) in kinds {
+                let path = menu_path(&folder);
                 let action = if entity.behavior(&kind).is_some() {
                     Err(ALREADY.into())
                 } else {
@@ -806,6 +853,7 @@ impl Group {
             Group::Lighting,
             Group::Physics,
             Group::Audio,
+            Group::Ui,
             Group::Behaviours,
         ]
         .into_iter()
@@ -819,6 +867,29 @@ mod tests {
 
     fn keys(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn ui_folders_get_their_own_top_level_folder() {
+        assert_eq!(menu_path("UI"), ["UI"]);
+        assert_eq!(menu_path("ui/Menus"), ["UI", "Menus"]);
+        assert_eq!(
+            menu_path("Engine/Camera"),
+            ["Behaviours", "Engine", "Camera"]
+        );
+        assert_eq!(menu_path(""), ["Behaviours"]);
+        assert_eq!(menu_path("Scripts/ui"), ["Behaviours", "Scripts", "ui"]);
+        let schema = serde_json::json!({ "behaviors": [
+            { "kind": "psx.dialogue", "folder": "UI" },
+            { "kind": "psx.view", "folder": "Engine/Camera" },
+        ]});
+        let key = |k: &str| component_key::behavior(k);
+        assert_eq!(Group::of(&key("psx.dialogue"), Some(&schema)), Group::Ui);
+        assert_eq!(
+            Group::of(&key("psx.view"), Some(&schema)),
+            Group::Behaviours
+        );
+        assert_eq!(Group::of(&key("psx.dialogue"), None), Group::Behaviours);
     }
 
     #[test]
