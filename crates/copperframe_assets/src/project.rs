@@ -1220,7 +1220,7 @@ mod tests {
         p.file.build.export_dir = "../builds/room".into();
         p.save().unwrap();
         let text = std::fs::read_to_string(root.join(PROJECT_FILE)).unwrap();
-        assert!(text.contains("\"version\": 6") && text.contains("\"look\""));
+        assert!(text.contains("\"version\": 7") && text.contains("\"look\""));
         assert!(text.contains("\"audio\"") && text.contains("\"scripting\""));
         let again = Project::open(&root).unwrap();
         p.file.version = PROJECT_VERSION;
@@ -1328,13 +1328,13 @@ mod tests {
         // So does a newer version.
         let text = std::fs::read_to_string(root.join(PROJECT_FILE))
             .unwrap()
-            .replace("\"version\": 6", "\"version\": 7");
+            .replace("\"version\": 7", "\"version\": 8");
         std::fs::write(root.join(PROJECT_FILE), text).unwrap();
         assert!(
             Project::open(&root)
                 .unwrap_err()
                 .to_string()
-                .contains("version 7")
+                .contains("version 8")
         );
         std::fs::remove_dir_all(&root).unwrap();
     }
