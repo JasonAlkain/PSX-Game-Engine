@@ -353,7 +353,7 @@ mod tests {
             width: 800,
             height: 600,
         };
-        let g = ViewportGeometry::new(panel, &RetroStyle::ps1(), ViewFrame::Fill).unwrap();
+        let g = ViewportGeometry::new(panel, &RetroStyle::ps1(), ViewFrame::Fill, None).unwrap();
         let cam = Camera {
             position: Vec3::new(0.0, 0.0, 5.0),
             ..Camera::default()

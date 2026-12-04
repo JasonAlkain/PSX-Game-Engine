@@ -115,7 +115,9 @@ pub fn show(
             .style_settings(session)
             .scene_style(&session.scene.settings),
     );
-    let geometry = ViewportGeometry::new(to_pixels(rect, ppp), &style, state.prefs.frame)?;
+    let game_window = state.project_settings.game_window(session);
+    let geometry =
+        ViewportGeometry::new(to_pixels(rect, ppp), &style, state.prefs.frame, game_window)?;
     let view_proj = camera.camera.view_projection(geometry.aspect());
     let to_px = |p: Pos2| Vec2::new(p.x * ppp, p.y * ppp);
     let to_pos = |v: Vec2| Pos2::new(v.x / ppp, v.y / ppp);

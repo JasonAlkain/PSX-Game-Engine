@@ -40,7 +40,7 @@ style that matches no preset is reported as **Custom**.
 | Section | Field | Range | Effect |
 | --- | --- | --- | --- |
 | `low_res` | `enabled`, `width`, `height` | 16–4096 px | Render the world into a small image and upscale it. Off renders at the native size of the on-screen rectangle (same aspect) |
-| `presentation` | `scaling` | `integer`, `fit` | `integer`: the largest whole-number scale that fits, centred with black bars (falls back to fit when the window is smaller than the image). `fit`: the largest aspect-correct size; texels may be uneven |
+| `presentation` | `scaling` | `integer`, `fit` | `integer`: the largest whole-number scale that fits, centred with black bars (falls back to fit when the window is smaller than the image). `fit`: the largest aspect-correct size; texels may be uneven. Used only when the project's **Fill window** is off (Project settings > Window); with it on, the picture covers the window and `low_res.height` is the minimum line count |
 | `vertex_snap` | `enabled`, `grid`, `strength` | grid 0.25–64 px, strength 0–1 | Snap projected vertices to the internal pixel grid: the PS1 "wobble". Larger grids are wobblier; strength 0 equals off. Render-only: physics is unaffected |
 | `affine_uv` | `enabled` | | Interpolate texture coordinates linearly in screen space, so textures warp on large polygons. Materials can opt out with `allow_affine: false` |
 | `color_reduction` | `enabled`, `bits` | 1–8 | Quantise output to this many bits per channel |

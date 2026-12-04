@@ -22,6 +22,12 @@ pub struct DisplaySettings {
     pub fullscreen: bool,
     /// Players start with vsync on.
     pub vsync: bool,
+    /// The game view covers the whole window at any size or shape (since
+    /// project version 8). The picture keeps about the style's line count
+    /// and widens with the window, so the vertical field of view is
+    /// unchanged and wide screens show more at the sides. Off: the style's
+    /// fixed internal size, scaled and centred with black bars.
+    pub fill_window: bool,
 }
 
 impl DisplaySettings {
@@ -36,6 +42,7 @@ impl Default for DisplaySettings {
             height: 960,
             fullscreen: false,
             vsync: true,
+            fill_window: true,
         }
     }
 }
@@ -316,6 +323,8 @@ mod tests {
         let d: DisplaySettings = serde_json::from_str(r#"{"width": 640}"#).unwrap();
         assert_eq!(d.width, 640);
         assert_eq!(d.height, DisplaySettings::default().height);
+        // Projects from before version 8 fill the window.
+        assert!(d.fill_window);
         let s: StyleSettings = serde_json::from_str(r#"{"default": "ps2"}"#).unwrap();
         assert_eq!(s.default, GraphicsStyle::Ps2);
         assert!(s.player_can_change);

@@ -1,6 +1,20 @@
 # Status
 
-Last updated: 2026-12-04 (HUD text and images, dialogue boxes, pixel font, Game UI settings; free mouse cursor, fixed views and clickable things, Seated point-and-click template; Assets panel manages scripts, folders, data files and deletes; scripting language chosen in the New project form; C# gameplay scripting on .NET 10, one script API for Lua and C#; scripts in the editor: Problems panel, Scripting settings, New Lua script; Lua gameplay scripting; Play mode pause, resume and step; audio mixer and sound preview; project look shared by scenes; scene workflow: new/save as/rename/move/delete; hierarchy search, collapse and drag-and-drop; project settings panel; dockable editor panels, toolbar, snapping, asset browser; editor-only workflow: project hub, automatic asset import, Build menu; crash and bug reporting; renamed to Copperframe Engine; Milestone 6: hardening and platform evidence; all six milestones implemented, Windows 11 automated checks run on 2026-11-05, hand checks outstanding).
+Last updated: 2026-12-04 (game view fills the window at any size; HUD text and images, dialogue boxes, pixel font, Game UI settings; free mouse cursor, fixed views and clickable things, Seated point-and-click template; Assets panel manages scripts, folders, data files and deletes; scripting language chosen in the New project form; C# gameplay scripting on .NET 10, one script API for Lua and C#; scripts in the editor: Problems panel, Scripting settings, New Lua script; Lua gameplay scripting; Play mode pause, resume and step; audio mixer and sound preview; project look shared by scenes; scene workflow: new/save as/rename/move/delete; hierarchy search, collapse and drag-and-drop; project settings panel; dockable editor panels, toolbar, snapping, asset browser; editor-only workflow: project hub, automatic asset import, Build menu; crash and bug reporting; renamed to Copperframe Engine; Milestone 6: hardening and platform evidence; all six milestones implemented, Windows 11 automated checks run on 2026-11-05, hand checks outstanding).
+
+## Fill the window at any size (2026-12-04, v0.17.0)
+
+The game view now covers the whole window or screen, with no black bars.
+**Project settings > Window > Fill window** (on by default, `project.json`
+v8 `display.fill_window`) keeps about the style's line count in
+whole-number pixel blocks (1080p renders 480 × 270 at 4×, 1440p and 4K
+427 × 240) and widens the picture with the window, so the vertical field of
+view stays the camera's own setting and wide or ultrawide screens see more
+at the sides. When the window height is not a multiple of the block size
+the last row or column of blocks is up to one window pixel short. With Fill
+window off the old fixed frame (internal size, integer or fit scaling, black
+bars) is used. The editor's **Game frame** view shows the picture the game
+renders at the project's window size. Not checked on Windows 11 yet.
 
 ## UI folder in Add component (2026-12-04, v0.16.1)
 
