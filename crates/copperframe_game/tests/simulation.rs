@@ -655,3 +655,124 @@ fn rigidbodies_fall_collide_and_follow_project_gravity() {
     assert!(peak > 3.0, "kicked up by the impulse: {peak}");
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// A seated scene: view A looks at a monitor (an interactable that
+/// activates view B); a player stands behind and must not move while a
+/// view is active.
+#[test]
+fn free_cursor_clicks_interactables_and_switches_fixed_views() {
+    let root = std::env::temp_dir().join(format!("psx_sim_views_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let project = Project::create(&root, "Views").unwrap();
+    let mut scene = Scene::new("Desk");
+    let floor = boxed(
+        "Floor",
+        Vec3::new(0.0, -0.5, 0.0),
+        Vec3::new(20.0, 1.0, 20.0),
+        BodyKind::Static,
+    );
+    let mut view_a = SceneEntity::new("View A");
+    view_a.transform = Transform::from_translation(Vec3::new(0.0, 1.0, 0.0));
+    view_a.behaviors = vec![BehaviorComponent::new("psx.view")];
+    let mut view_b = SceneEntity::new("View B");
+    view_b.transform = Transform::from_translation(Vec3::new(5.0, 1.0, 0.0));
+    view_b.behaviors = vec![
+        BehaviorComponent::new("psx.view")
+            .with("active", false)
+            .with("free_cursor", false),
+    ];
+    let mut monitor = boxed(
+        "Monitor",
+        Vec3::new(0.0, 1.0, -3.0),
+        Vec3::new(1.0, 1.0, 0.2),
+        BodyKind::Static,
+    );
+    monitor.behaviors = vec![
+        BehaviorComponent::new("psx.interactable")
+            .with("prompt", "Look at the map")
+            .with("target", view_b.id.to_string())
+            .with("event", "monitor_used"),
+    ];
+    let mut player = SceneEntity::new("Player");
+    player.transform = Transform::from_translation(Vec3::new(0.0, 0.0, 5.0));
+    player.behaviors = vec![BehaviorComponent::new("psx.player")];
+    let ids = [view_a.id, view_b.id, monitor.id, player.id];
+    scene.entities = vec![floor, view_a, view_b, monitor, player];
+    let path = project.startup_scene_path();
+    copperframe_scene::save_scene(&scene, &path).unwrap();
+
+    let mut sim = Simulation::new(project, Box::new(TestGame), Audio::silent());
+    sim.load_scene_file(&path).unwrap();
+    let [a, b, monitor, player] = ids.map(|id| sim.find(id).unwrap());
+    let centre = |held: &[&str], pressed: &[&str], at: Vec2| {
+        ActionState::scripted(held, pressed, Vec2::ZERO).with_pointer(Some(at), 4.0 / 3.0)
+    };
+    let player_z = |sim: &Simulation| {
+        sim.world()
+            .get::<&copperframe_game::sim::Local>(player)
+            .unwrap()
+            .0
+            .translation
+            .z
+    };
+    let start_z = player_z(&sim);
+
+    // View A starts active with a free cursor and owns the camera.
+    for _ in 0..30 {
+        sim.tick(&centre(&[names::MOVE_FORWARD], &[], Vec2::ZERO));
+    }
+    assert_eq!(sim.active_view(), Some(a));
+    assert!(sim.cursor_free());
+    assert!((player_z(&sim) - start_z).abs() < 1e-4, "the player walked");
+    let cam = sim.camera(1.0);
+    assert!((cam.position - Vec3::new(0.0, 1.0, 0.0)).length() < 1e-4);
+
+    // Pointing at the monitor hovers it; pointing at the corner does not.
+    assert_eq!(sim.hovered(), Some(monitor));
+    assert_eq!(sim.hud().prompt.as_deref(), Some("Look at the map"));
+    sim.tick(&centre(&[], &[], Vec2::new(0.95, 0.95)));
+    assert_eq!(sim.hovered(), None);
+    assert_eq!(sim.hud().prompt, None);
+    // The cursor outside the view points at nothing either.
+    sim.tick(&ActionState::default());
+    assert_eq!(sim.hovered(), None);
+
+    // A click (the interact action) uses it: event, then view B is active
+    // with a captured cursor.
+    sim.tick(&centre(&[], &[names::INTERACT], Vec2::ZERO));
+    sim.tick(&centre(&[], &[], Vec2::ZERO));
+    sim.tick(&centre(&[], &[], Vec2::ZERO));
+    assert!(sim.take_events().iter().any(|t| matches!(
+        &t.event,
+        GameEvent::Custom { name, detail } if name == "monitor_used" && detail == "Monitor"
+    )));
+    assert_eq!(sim.active_view(), Some(b));
+    assert!(!sim.cursor_free());
+    assert!((sim.camera(1.0).position - Vec3::new(5.0, 1.0, 0.0)).length() < 1e-4);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn pointer_rays_go_through_the_cursor() {
+    use copperframe_game::sim::pointer_ray;
+    let cam = copperframe_game::CameraState {
+        position: Vec3::new(1.0, 2.0, 3.0),
+        yaw: 0.0,
+        pitch: 0.0,
+        fov_deg: 90.0,
+    };
+    let (o, d) = pointer_ray(&cam, Vec2::ZERO, 1.0);
+    assert_eq!(o, cam.position);
+    assert!((d - Vec3::NEG_Z).length() < 1e-6);
+    // fov 90 on a square view: the top-right corner is 45 degrees off
+    // both axes.
+    let (_, d) = pointer_ray(&cam, Vec2::ONE, 1.0);
+    assert!((d - Vec3::new(1.0, 1.0, -1.0).normalize()).length() < 1e-5);
+    // Turned left by 90 degrees, straight ahead is -X.
+    let left = copperframe_game::CameraState {
+        yaw: std::f32::consts::FRAC_PI_2,
+        ..cam
+    };
+    let (_, d) = pointer_ray(&left, Vec2::ZERO, 1.0);
+    assert!((d - Vec3::NEG_X).length() < 1e-5);
+}

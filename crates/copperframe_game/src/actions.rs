@@ -349,6 +349,14 @@ pub struct ActionState {
     /// Look input in degrees (already scaled by sensitivity, Y inverted if
     /// the player chose that). +x turns right, +y looks up.
     pub look: Vec2,
+    /// Where the mouse cursor is over the game view, in normalised device
+    /// coordinates: x from -1 (left edge) to 1 (right edge), y from -1
+    /// (bottom) to 1 (top). `None` while the cursor is captured for mouse
+    /// look or outside the view.
+    pub pointer: Option<Vec2>,
+    /// Width / height of the game view (for pointer rays); 0 = unknown,
+    /// which is treated as 4:3.
+    pub aspect: f32,
 }
 
 impl ActionState {
@@ -372,11 +380,34 @@ impl ActionState {
             held: held.iter().map(|s| (*s).to_owned()).collect(),
             pressed: pressed.iter().map(|s| (*s).to_owned()).collect(),
             look,
+            pointer: None,
+            aspect: 0.0,
         };
         // A press is also held on its tick.
         let pressed: Vec<String> = s.pressed.iter().cloned().collect();
         s.held.extend(pressed);
         s
+    }
+
+    /// The same state with the cursor at `pointer` (normalised device
+    /// coordinates, see [`ActionState::pointer`]) over a view of `aspect`.
+    pub fn with_pointer(mut self, pointer: Option<Vec2>, aspect: f32) -> Self {
+        self.pointer = pointer.filter(|p| p.is_finite());
+        self.aspect = if aspect.is_finite() && aspect > 0.0 {
+            aspect
+        } else {
+            0.0
+        };
+        self
+    }
+
+    /// Width / height of the view, 4:3 when unknown.
+    pub fn view_aspect(&self) -> f32 {
+        if self.aspect > 0.0 {
+            self.aspect
+        } else {
+            4.0 / 3.0
+        }
     }
 }
 
@@ -386,6 +417,8 @@ pub struct ActionInput {
     held: HashSet<Button>,
     pending: HashSet<Button>,
     mouse: Vec2,
+    pointer: Option<Vec2>,
+    aspect: f32,
 }
 
 impl ActionInput {
@@ -406,6 +439,13 @@ impl ActionInput {
         if delta.is_finite() {
             self.mouse += delta;
         }
+    }
+
+    /// Where the cursor is over the game view (see [`ActionState::pointer`]);
+    /// it stays until changed, so every tick sees the latest position.
+    pub fn set_pointer(&mut self, pointer: Option<Vec2>, aspect: f32) {
+        self.pointer = pointer.filter(|p| p.is_finite());
+        self.aspect = aspect;
     }
 
     /// Releases everything (focus loss, pause, menus).
@@ -436,7 +476,7 @@ impl ActionInput {
         }
         let y = if invert_y { mouse.y } else { -mouse.y };
         state.look = Vec2::new(mouse.x, y) * degrees_per_count;
-        state
+        state.with_pointer(self.pointer, self.aspect)
     }
 }
 

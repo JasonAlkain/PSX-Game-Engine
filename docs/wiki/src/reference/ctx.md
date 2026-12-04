@@ -74,6 +74,23 @@ dynamic bodies as `Behavior::on_collision`.
 | `camera_override() -> Option<Entity>` | The current override |
 | `show_message(text, seconds)` | Show a line of text on the HUD (also logged as a `message` event) |
 
+## Mouse cursor and fixed views
+
+See [Mouse cursor and fixed views](../guide/mouse-and-views.md).
+
+| Method | Effect |
+| --- | --- |
+| `set_cursor_free(free)`, `cursor_free() -> bool` | Free the cursor (shown; mouse look stops; the interact action uses what it points at) or capture it for mouse look. Resets to captured when a scene loads |
+| `pointer() -> Option<Vec2>` | The free cursor over the game view in normalised device coordinates (x −1..1 left to right, y −1..1 bottom to top); `None` while captured or outside the view |
+| `pointer_ray() -> Option<(Vec3, Vec3)>` | Origin and unit direction of the ray from the camera through the cursor |
+| `pick(max_distance) -> Option<RayHit>` | The first solid collider under the cursor, skipping the player's capsule |
+| `hovered() -> Option<Entity>` | The usable entity (one whose behaviour returns an `interaction_prompt`) under the cursor or the player's aim, as of the last interaction check |
+| `active_view()`, `set_active_view(Option<Entity>)` | The active fixed view (`psx.view`). While one is active, `psx.player` stands still. Prefer sending the view the message `activate`/`deactivate`, which also sets its cursor mode |
+
+With a free cursor, the interaction check (tick step 3) casts the ray
+through the cursor instead of the player's aim, so `interaction_prompt`
+and `on_interact` work for clicking as they do for aiming.
+
 ## Audio
 
 Each works on the entity's audio source component.

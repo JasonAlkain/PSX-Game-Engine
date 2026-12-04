@@ -97,6 +97,7 @@ fn the_caretaker_waves_then_returns_to_idle() {
         hold: hold.iter().map(|s| (*s).to_owned()).collect(),
         press: press.iter().map(|s| (*s).to_owned()).collect(),
         look,
+        pointer: None,
     };
     // Turn right towards the caretaker (east of the start), walk up to
     // him, and talk.

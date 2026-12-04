@@ -14,7 +14,7 @@
 //! - [`lua`]: Lua 5.4 gameplay scripts (`scripts/**/*.lua`) as behaviour
 //!   kinds `lua.<path>`.
 //! - [`builtin`]: engine behaviours (`psx.player`, `psx.camera_zone`,
-//!   `psx.spin`).
+//!   `psx.view`, `psx.interactable`, `psx.spin`).
 
 pub mod actions;
 pub mod animation;

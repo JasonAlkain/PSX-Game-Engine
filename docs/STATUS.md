@@ -1,6 +1,32 @@
 # Status
 
-Last updated: 2026-11-06 (Assets panel manages scripts, folders, data files and deletes; scripting language chosen in the New project form; C# gameplay scripting on .NET 10, one script API for Lua and C#; scripts in the editor: Problems panel, Scripting settings, New Lua script; Lua gameplay scripting; Play mode pause, resume and step; audio mixer and sound preview; project look shared by scenes; scene workflow: new/save as/rename/move/delete; hierarchy search, collapse and drag-and-drop; project settings panel; dockable editor panels, toolbar, snapping, asset browser; editor-only workflow: project hub, automatic asset import, Build menu; crash and bug reporting; renamed to Copperframe Engine; Milestone 6: hardening and platform evidence; all six milestones implemented, Windows 11 automated checks run on 2026-11-05, hand checks outstanding).
+Last updated: 2026-12-04 (free mouse cursor, fixed views and clickable things, Seated point-and-click template; Assets panel manages scripts, folders, data files and deletes; scripting language chosen in the New project form; C# gameplay scripting on .NET 10, one script API for Lua and C#; scripts in the editor: Problems panel, Scripting settings, New Lua script; Lua gameplay scripting; Play mode pause, resume and step; audio mixer and sound preview; project look shared by scenes; scene workflow: new/save as/rename/move/delete; hierarchy search, collapse and drag-and-drop; project settings panel; dockable editor panels, toolbar, snapping, asset browser; editor-only workflow: project hub, automatic asset import, Build menu; crash and bug reporting; renamed to Copperframe Engine; Milestone 6: hardening and platform evidence; all six milestones implemented, Windows 11 automated checks run on 2026-11-05, hand checks outstanding).
+
+## Mouse cursor, fixed views and clickable things (2026-12-04, v0.15.0)
+
+For seated and point-and-click games. Gameplay can free the mouse cursor
+(`Ctx::set_cursor_free`, `ctx:set_cursor_free` in Lua and C#): the game
+window then shows it, stops mouse look and passes its position over the
+3D view to the simulation (`ActionState::pointer`, normalised device
+coordinates, with the view's aspect). With a free cursor the interaction
+check casts its ray from the camera through the cursor instead of the
+player's aim, so existing `interaction_prompt`/`on_interact` behaviours
+(Rust, Lua, C#) work by clicking; the prompt follows the cursor and the
+cursor becomes a hand over usable things. New `Ctx` methods: `pointer`,
+`pointer_ray`, `pick`, `hovered`, `active_view`, `set_active_view`, all
+also in the shared script API (49 methods) with C# bindings.
+
+New built-in behaviours: `psx.view` (a fixed view: owns the camera while
+active, freezes `psx.player`, sets the cursor mode, optional look limits
+that follow the cursor or mouse, switched with the messages
+`activate`/`deactivate` or an input action) and `psx.interactable`
+(prompt; on use shows text, sends a message to a target, logs an event,
+optionally once). A new project template, **Seated point-and-click**
+(`--template seated`), uses both with no code. Headless scripts gained a
+`pointer` per step (`psx_script` v2; v1 unchanged).
+
+Verified by CI only (the cloud session that wrote it could not reach
+crates.io). Not yet checked on Windows 11.
 
 ## Scripts and files in the Assets panel (2026-11-06, v0.14.0)
 

@@ -251,6 +251,8 @@ phase, so iterating the world is always safe.
 | --- | --- | --- |
 | `psx.player` | First-person player: walks a character capsule with the move/run/jump actions, looks with the mouse, owns the camera and aims interactions. The entity's position is the feet; its yaw is the starting view direction | `speed` (2.5 m/s), `run_speed` (4.5), `jump_speed` (0 = no jumping), `eye_height` (1.6 m), `radius` (0.3), `height` (1.75), `reach` (2.0 m), `fov` (60°) |
 | `psx.camera_zone` | Fixed camera: while the player is inside this entity's sensor collider, the view comes from the `camera` entity, looking along its −Z | `camera` (entity; empty = this entity) |
+| `psx.view` | Fixed view for seated and point-and-click scenes: while active the camera sits at this entity looking along its −Z, the player stands still, and (with `free_cursor`) the mouse cursor is shown so a click uses what it points at. Switch views with the message `activate`; `deactivate` returns to the player. See [Mouse cursor and fixed views](mouse-and-views.md) | `active` (on), `free_cursor` (on), `look_yaw` (0°), `look_pitch` (0°), `fov` (60°), `reach` (10 m), `action` (none) |
+| `psx.interactable` | Makes the entity usable (it needs a collider): shows `prompt` while aimed or pointed at, and when used shows `text`, sends `message` to `target` and logs `event` | `prompt` (Use), `text`, `text_seconds` (3), `target`, `message` (activate), `event`, `once` (off) |
 | `psx.spin` | Rotates the entity about its local Y axis | `degrees_per_second` (45) |
 
 The player capsule stops against static and moving kinematic bodies, so

@@ -133,6 +133,11 @@ struct Running {
     alpha: f32,
     last_frame: Instant,
     cursor_captured: bool,
+    /// Last cursor position in window pixels (`None`: outside the window).
+    cursor_px: Option<(f32, f32)>,
+    /// Where the game view was drawn last frame: x, y, width, height in
+    /// window pixels (for turning the cursor into a pointer ray).
+    view_rect: Option<[f32; 4]>,
     focused: bool,
     minimized: bool,
     /// Messages shown in the corner for a few seconds (warnings, saves).
@@ -268,6 +273,8 @@ impl Running {
             alpha: 1.0,
             last_frame: now,
             cursor_captured: false,
+            cursor_px: None,
+            view_rect: None,
             focused: true,
             minimized: size.width == 0 || size.height == 0,
             notices: warnings.into_iter().map(|w| (w, now)).collect(),
@@ -325,7 +332,27 @@ impl Running {
             self.stepper = FixedStep::from_hz(TICK_HZ);
             self.last_frame = Instant::now();
         }
-        self.set_cursor_capture(playing && self.focused && !self.pacing.is_paused());
+        self.update_cursor();
+    }
+
+    /// Captures the cursor for mouse look while playing, unless gameplay
+    /// freed it (a `psx.view` or `set_cursor_free`), and turns its position
+    /// into the pointer the simulation sees.
+    fn update_cursor(&mut self) {
+        let playing = self.screen == Screen::Playing;
+        let free = self.sim.cursor_free();
+        self.set_cursor_capture(playing && self.focused && !self.pacing.is_paused() && !free);
+        let pointer = match (free && playing, self.cursor_px, self.view_rect) {
+            (true, Some((x, y)), Some([rx, ry, rw, rh])) if rw > 0.0 && rh > 0.0 => {
+                let nx = (x - rx) / rw * 2.0 - 1.0;
+                let ny = 1.0 - (y - ry) / rh * 2.0;
+                ((-1.0..=1.0).contains(&nx) && (-1.0..=1.0).contains(&ny))
+                    .then_some(Vec2::new(nx, ny))
+            }
+            _ => None,
+        };
+        let aspect = self.view_rect.map_or(0.0, |[_, _, w, h]| w / h.max(1.0));
+        self.input.set_pointer(pointer, aspect);
     }
 
     /// Applies the editor's commands. Returns true when the game should
@@ -387,7 +414,7 @@ impl Running {
         // Time spent paused is not simulated.
         self.stepper = FixedStep::from_hz(TICK_HZ);
         self.last_frame = Instant::now();
-        self.set_cursor_capture(playing && self.focused && !paused);
+        self.update_cursor();
     }
 
     fn set_cursor_capture(&mut self, capture: bool) {
@@ -624,7 +651,10 @@ impl Running {
         let now = Instant::now();
         let frame_time = now - self.last_frame;
         self.last_frame = now;
+        self.update_cursor();
         self.simulate(frame_time);
+        // Gameplay may have freed or captured the cursor this frame.
+        self.update_cursor();
         if self.quit {
             self.quit(event_loop);
             return false;
@@ -646,6 +676,8 @@ impl Running {
                 bindings: &self.bindings,
                 rebinding: self.rebinding.as_deref(),
                 hud: self.sim.hud(),
+                cursor_free: self.sim.cursor_free(),
+                hovering: self.sim.hovered().is_some(),
                 notices: &self.notices,
                 editor_paused: self
                     .pacing
@@ -766,6 +798,10 @@ impl Running {
             ..Camera::default()
         };
         let layout = ViewLayout::for_style(output_size, &style);
+        self.view_rect = layout.map(|l| {
+            let r = l.placement.rect;
+            [r.x as f32, r.y as f32, r.width as f32, r.height as f32]
+        });
         let view_ok = layout.is_some_and(|l| {
             self.renderer
                 .ensure_view_size(device, &mut self.view, l.internal.0, l.internal.1)
@@ -913,6 +949,7 @@ impl ApplicationHandler for App {
                 if !focused {
                     app.set_cursor_capture(false);
                 }
+                app.update_cursor();
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key
@@ -925,6 +962,10 @@ impl ApplicationHandler for App {
                     );
                 }
             }
+            WindowEvent::CursorMoved { position, .. } => {
+                app.cursor_px = Some((position.x as f32, position.y as f32));
+            }
+            WindowEvent::CursorLeft { .. } => app.cursor_px = None,
             WindowEvent::MouseInput { state, button, .. } => {
                 if let Some(m) = MouseKey::from_winit(button) {
                     // A click on a menu button must not also become a rebind.
@@ -950,6 +991,7 @@ impl ApplicationHandler for App {
         if let (Some(app), DeviceEvent::MouseMotion { delta }) = (self.running.as_mut(), event)
             && app.screen == Screen::Playing
             && app.focused
+            && !app.sim.cursor_free()
         {
             app.input
                 .mouse_moved(Vec2::new(delta.0 as f32, delta.1 as f32));
@@ -1004,6 +1046,10 @@ struct MenuUi<'a> {
     bindings: &'a Bindings,
     rebinding: Option<&'a str>,
     hud: &'a crate::sim::Hud,
+    /// The mouse cursor is free (no crosshair; prompts follow the cursor).
+    cursor_free: bool,
+    /// Something usable is under the cursor or aim.
+    hovering: bool,
     notices: &'a [(String, Instant)],
     /// "Paused by the editor" banner text, while paused from the editor.
     editor_paused: Option<String>,
@@ -1263,10 +1309,24 @@ impl MenuUi<'_> {
         ));
         let rect = ctx.content_rect();
         let c = rect.center();
-        // Crosshair.
-        let stroke = egui::Stroke::new(1.5, egui::Color32::from_white_alpha(170));
-        painter.line_segment([c - egui::vec2(6.0, 0.0), c + egui::vec2(6.0, 0.0)], stroke);
-        painter.line_segment([c - egui::vec2(0.0, 6.0), c + egui::vec2(0.0, 6.0)], stroke);
+        let pointer = if self.cursor_free {
+            ctx.pointer_hover_pos()
+        } else {
+            None
+        };
+        if self.cursor_free {
+            if self.hovering {
+                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+        } else {
+            // Keep egui's cursor hidden too while captured (it would show
+            // the cursor again when its icon changes).
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+            // Crosshair.
+            let stroke = egui::Stroke::new(1.5, egui::Color32::from_white_alpha(170));
+            painter.line_segment([c - egui::vec2(6.0, 0.0), c + egui::vec2(6.0, 0.0)], stroke);
+            painter.line_segment([c - egui::vec2(0.0, 6.0), c + egui::vec2(0.0, 6.0)], stroke);
+        }
         let text = |pos: egui::Pos2, anchor: egui::Align2, s: &str, size: f32| {
             let font = egui::FontId::proportional(size);
             let galley_rect = painter.text(
@@ -1280,7 +1340,11 @@ impl MenuUi<'_> {
             painter.text(pos, anchor, s, font, egui::Color32::WHITE);
         };
         if let Some(p) = &self.hud.prompt {
-            text(c + egui::vec2(0.0, 48.0), egui::Align2::CENTER_TOP, p, 22.0);
+            match pointer {
+                // Beside the cursor, so it reads as a tooltip.
+                Some(at) => text(at + egui::vec2(18.0, 14.0), egui::Align2::LEFT_TOP, p, 20.0),
+                None => text(c + egui::vec2(0.0, 48.0), egui::Align2::CENTER_TOP, p, 22.0),
+            }
         }
         if let Some((m, _)) = &self.hud.message {
             text(

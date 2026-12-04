@@ -16,6 +16,7 @@
 - [PS1 and PS2 style settings](guide/style.md)
 - [Asset pipeline](guide/assets.md)
 - [Physics](guide/physics.md)
+- [Mouse cursor and fixed views](guide/mouse-and-views.md)
 - [Behaviours and game code](guide/behaviours.md)
 - [Lua scripting](guide/lua.md)
 - [C# scripting](guide/csharp.md)

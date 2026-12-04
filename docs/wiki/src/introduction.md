@@ -71,5 +71,5 @@ The engine was called "PSX Engine" before it became Copperframe. Names that
 identify the engine changed (`copperframe_*` crates, the `copperframe`
 command), but on-disk data formats kept their `psx` names on purpose: the
 `psx_*` format tags, `psx_style.json`, the project's `.psx/` folder and the
-built-in behaviour kinds `psx.player`, `psx.camera_zone` and `psx.spin`.
+built-in behaviour kinds such as `psx.player`, `psx.view` and `psx.spin`.
 Seeing `psx` in a file is expected, not a leftover.

@@ -61,6 +61,12 @@ tick. OS key repeat is ignored. Losing window focus releases every key and
 the mouse and pauses the game. Mouse look uses raw mouse motion while the
 cursor is captured.
 
+Gameplay can free the cursor instead (a `psx.view` with `free_cursor`, or
+`set_cursor_free` from code): it is then shown, mouse look stops, prompts
+appear beside it and it becomes a hand over usable things, and a left
+click uses what it points at. `input.pointer` holds its position over the
+view. See [Mouse cursor and fixed views](mouse-and-views.md).
+
 Gamepads are not supported yet.
 
 ## Audio

@@ -421,6 +421,56 @@ fn ctx_works_inside_coroutines_during_a_callback() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+const POINTER: &str = r#"
+return {
+  fixed_update = function(self, ctx)
+    if ctx:tick() == 0 then ctx:set_cursor_free(true) end
+    ctx:set_state("free", ctx:cursor_free())
+    local x, y = ctx:pointer()
+    if x then ctx:set_state("px", x) ctx:set_state("py", y) end
+    local e, d = ctx:pick(50)
+    if e then ctx:set_state("picked", ctx:name(e)) ctx:set_state("distance", d) end
+    ctx:set_state("has_view", ctx:active_view() ~= nil)
+    ctx:set_state("hovering", ctx:hovered() ~= nil)
+  end,
+}
+"#;
+
+#[test]
+fn scripts_free_the_cursor_and_pick_what_it_points_at() {
+    let root = project("pointer", &[("pointer.lua", POINTER)]);
+    let mut wall = entity("Wall", vec![]);
+    wall.transform = Transform::from_translation(Vec3::new(0.0, 1.6, 0.0));
+    wall.transform.scale = Vec3::new(4.0, 4.0, 0.2);
+    wall.collider = Some(copperframe_scene::ColliderComponent::new(
+        copperframe_scene::ColliderShape::Box { size: Vec3::ONE },
+    ));
+    let mut sim = sim_with(
+        &root,
+        vec![
+            entity("Brain", vec![BehaviorComponent::new("lua.pointer")]),
+            wall,
+        ],
+    );
+    // The default scene camera is at z = 5 looking at the wall.
+    for _ in 0..3 {
+        sim.tick(&ActionState::default().with_pointer(Some(glam::Vec2::new(0.25, 0.0)), 4.0 / 3.0));
+    }
+    assert!(sim.take_diagnostics().is_empty());
+    assert!(sim.cursor_free());
+    let state = sim.state();
+    assert_eq!(state["free"], true);
+    assert_eq!(state["px"], 0.25);
+    assert_eq!(state["py"], 0.0);
+    assert_eq!(state["picked"], "Wall");
+    let d = state["distance"].as_f64().unwrap();
+    assert!((4.5..5.5).contains(&d), "distance {d}");
+    assert_eq!(state["has_view"], false);
+    // The wall has no prompt, so nothing is hovered.
+    assert_eq!(state["hovering"], false);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn every_ctx_method_is_documented() {
     let page = std::fs::read_to_string(

@@ -49,17 +49,22 @@ pub enum ProjectTemplate {
     Empty,
     /// A floor, a spinning cube and a player: playable at once.
     Starter,
+    /// A desk the player sits at: fixed views and things to click with the
+    /// mouse cursor, no code.
+    Seated,
     /// A copy of the example project, The Lever Room.
     LeverRoom,
 }
 
 impl ProjectTemplate {
-    pub const ALL: [ProjectTemplate; 3] = [Self::Empty, Self::Starter, Self::LeverRoom];
+    pub const ALL: [ProjectTemplate; 4] =
+        [Self::Empty, Self::Starter, Self::Seated, Self::LeverRoom];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Empty => "Empty",
             Self::Starter => "Starter scene",
+            Self::Seated => "Seated point-and-click",
             Self::LeverRoom => "The Lever Room demo",
         }
     }
@@ -69,6 +74,10 @@ impl ProjectTemplate {
             Self::Empty => "One empty scene. Start from nothing.",
             Self::Starter => {
                 "A floor, a spinning cube and a first-person player. Press Play straight away."
+            }
+            Self::Seated => {
+                "A desk you sit at: click things with the mouse cursor and switch between \
+                 fixed views. No code needed."
             }
             Self::LeverRoom => {
                 "A copy of the example game: a room with a lever, a door, sounds and an \
@@ -82,6 +91,7 @@ impl ProjectTemplate {
         match self {
             Self::Empty => "empty",
             Self::Starter => "starter",
+            Self::Seated => "seated",
             Self::LeverRoom => "lever-room",
         }
     }
@@ -216,6 +226,12 @@ pub fn create_project(options: &NewProject) -> Result<CreatedProject, String> {
     let mut project = Project::create(dir, name).map_err(|e| e.to_string())?;
     match options.template {
         ProjectTemplate::Starter => {}
+        ProjectTemplate::Seated => {
+            let path = project.startup_scene_path();
+            let starter = copperframe_scene::load_scene(&path).map_err(|e| e.to_string())?;
+            copperframe_scene::save_scene(&seated_scene(&starter), &path)
+                .map_err(|e| e.to_string())?;
+        }
         ProjectTemplate::Empty => {
             let mut scene = Scene::new("Main");
             // The starter scene's camera and style, without its entities.
@@ -246,6 +262,90 @@ pub fn create_project(options: &NewProject) -> Result<CreatedProject, String> {
         project,
         game_crate_engine: engine,
     })
+}
+
+/// The seated template's scene: the starter scene's floor, camera and
+/// look, with a desk, a terminal and a note to click, and two fixed views.
+fn seated_scene(starter: &Scene) -> Scene {
+    use copperframe_scene::{
+        BehaviorComponent, ColliderComponent, ColliderShape, Entity, MeshComponent, MeshSource,
+        PrimitiveShape, Transform,
+    };
+    use glam::{Quat, Vec3};
+
+    let block = |name: &str, at: Vec3, size: Vec3| {
+        let mut e = Entity::new(name);
+        e.transform = Transform::from_translation(at);
+        e.transform.scale = size;
+        e.mesh = Some(MeshComponent {
+            source: MeshSource::Primitive {
+                shape: PrimitiveShape::Cube,
+                texture: None,
+                tile_size: Some(copperframe_scene::DEFAULT_TILE_SIZE),
+            },
+            material: Default::default(),
+        });
+        e.collider = Some(ColliderComponent::new(ColliderShape::Box {
+            size: Vec3::ONE,
+        }));
+        e
+    };
+    let usable = |prompt: &str| BehaviorComponent::new("psx.interactable").with("prompt", prompt);
+
+    let mut scene = Scene::new("Main");
+    scene.settings = starter.settings.clone();
+    scene
+        .entities
+        .extend(starter.entities.iter().find(|e| e.name == "Floor").cloned());
+
+    let mut desk_view = Entity::new("Desk view");
+    desk_view.transform = Transform::from_translation(Vec3::new(0.0, 1.25, 0.1));
+    desk_view.transform.rotation = Quat::from_rotation_x(-0.35);
+    desk_view.behaviors = vec![
+        BehaviorComponent::new("psx.view")
+            .with("look_yaw", 20.0)
+            .with("look_pitch", 10.0),
+    ];
+    let mut screen_view = Entity::new("Terminal view");
+    screen_view.transform = Transform::from_translation(Vec3::new(0.0, 1.0, -0.6));
+    screen_view.behaviors = vec![BehaviorComponent::new("psx.view").with("active", false)];
+
+    let desk = block(
+        "Desk",
+        Vec3::new(0.0, 0.36, -1.0),
+        Vec3::new(1.6, 0.72, 0.8),
+    );
+    let mut terminal = block(
+        "Terminal",
+        Vec3::new(0.0, 1.0, -1.2),
+        Vec3::new(0.55, 0.45, 0.2),
+    );
+    terminal.behaviors =
+        vec![usable("Use the terminal").with("target", screen_view.id.to_string())];
+    let mut back = block(
+        "Back button",
+        Vec3::new(0.2, 0.84, -1.09),
+        Vec3::splat(0.04),
+    );
+    back.behaviors = vec![usable("Back").with("target", desk_view.id.to_string())];
+    let mut note = block(
+        "Note",
+        Vec3::new(0.5, 0.725, -0.8),
+        Vec3::new(0.2, 0.01, 0.28),
+    );
+    note.behaviors = vec![
+        usable("Read the note")
+            .with(
+                "text",
+                "\"The lights go out at midnight. Stay at the desk.\"",
+            )
+            .with("text_seconds", 5.0)
+            .with("message", ""),
+    ];
+    scene
+        .entities
+        .extend([desk_view, screen_view, desk, terminal, back, note]);
+    scene
 }
 
 /// Copies the example project's data (not its editor state or tools) and
@@ -512,6 +612,20 @@ mod tests {
             match template {
                 ProjectTemplate::Empty => assert!(scene.entities.is_empty()),
                 ProjectTemplate::Starter => assert_eq!(scene.entities.len(), 4),
+                ProjectTemplate::Seated => {
+                    let kinds: Vec<&str> = scene
+                        .entities
+                        .iter()
+                        .flat_map(|e| e.behaviors.iter().map(|b| b.kind.as_str()))
+                        .collect();
+                    assert_eq!(kinds.iter().filter(|k| **k == "psx.view").count(), 2);
+                    assert_eq!(
+                        kinds.iter().filter(|k| **k == "psx.interactable").count(),
+                        3
+                    );
+                    assert!(!kinds.contains(&"psx.player"));
+                    assert!(scene.problems().is_empty(), "{:?}", scene.problems());
+                }
                 ProjectTemplate::LeverRoom => {
                     assert!(scene.entities.len() > 10);
                     assert!(dir.join("assets/props/crate.glb.meta.json").is_file());

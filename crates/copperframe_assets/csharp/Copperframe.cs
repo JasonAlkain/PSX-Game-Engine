@@ -330,6 +330,45 @@ namespace Copperframe
             return OutNum(0);
         }
 
+        // ---- mouse cursor and fixed views ----------------------------
+
+        /// <summary>Frees the mouse cursor (shown; a click uses what it points at) or, with false, captures it for mouse look.</summary>
+        public void SetCursorFree(bool free) { Begin(); Arg(free); Unit("set_cursor_free"u8); }
+
+        /// <summary>Whether the mouse cursor is free.</summary>
+        public bool CursorFree() { Begin(); Call("cursor_free"u8); return OutBool(0); }
+
+        /// <summary>The cursor over the game view (x -1 left to 1 right, y -1 bottom to 1 top), or null while it is captured or outside the view.</summary>
+        public Vector2? Pointer()
+        {
+            Begin();
+            Call("pointer"u8);
+            return outs[0].Tag == Internal.NativeValue.TagNil ? null : new Vector2(OutNum(0), OutNum(1));
+        }
+
+        /// <summary>The first solid collider under the free cursor, or null.</summary>
+        public RaycastHit? Pick(float max = 100)
+        {
+            Begin();
+            Arg(max);
+            Call("pick"u8);
+            return OutEntity(0) is Entity hit ? new RaycastHit(hit, OutNum(1)) : null;
+        }
+
+        /// <summary>The usable entity under the cursor or the player's aim, or null.</summary>
+        public Entity? Hovered() { Begin(); Call("hovered"u8); return OutEntity(0); }
+
+        /// <summary>The active fixed view (psx.view), or null.</summary>
+        public Entity? ActiveView() { Begin(); Call("active_view"u8); return OutEntity(0); }
+
+        /// <summary>Switches to a fixed view (psx.view); null returns to the player.</summary>
+        public void SetActiveView(Entity? view)
+        {
+            Begin();
+            if (view is Entity v) Arg(v);
+            Unit("set_active_view"u8);
+        }
+
         // ---- messages, events, state and flow -----------------------
 
         /// <summary>Delivers a text message to the entity's behaviours after this phase.</summary>

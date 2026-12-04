@@ -367,6 +367,33 @@ fn run(ctx: &mut Ctx, me: Entity, name: &str, a: &Args) -> Result<Vec<ScriptValu
         "pressed" => one(ctx.input().pressed(&a.str(1)?)),
         "axis" => one(ctx.input().axis(&a.str(1)?, &a.str(2)?)),
 
+        // Mouse cursor and fixed views.
+        "set_cursor_free" => {
+            ctx.set_cursor_free(a.bool(1)?);
+            none()
+        }
+        "cursor_free" => one(ctx.cursor_free()),
+        "pointer" => match ctx.pointer() {
+            Some(p) => vec![p.x.into(), p.y.into()],
+            None => vec![ScriptValue::Nil, ScriptValue::Nil],
+        },
+        "pick" => match ctx.pick(a.opt_num(1)?.unwrap_or(crate::sim::POINTER_REACH)) {
+            Some(h) => vec![h.entity.into(), h.distance.into()],
+            None => vec![ScriptValue::Nil, ScriptValue::Nil],
+        },
+        "hovered" => one(ctx.hovered()),
+        "active_view" => one(ctx.active_view()),
+        "set_active_view" => {
+            let view = a.opt_entity(1)?;
+            if let Some(v) = view {
+                // Through the view's own behaviour, so it sets the cursor.
+                ctx.send(v, Some(me), crate::builtin::MSG_ACTIVATE);
+            } else if let Some(v) = ctx.active_view() {
+                ctx.send(v, Some(me), crate::builtin::MSG_DEACTIVATE);
+            }
+            none()
+        }
+
         // Messages, events, state and flow.
         "send" => {
             let (to, message) = (a.entity(1)?, a.str(2)?);
@@ -455,6 +482,13 @@ pub const METHODS: &[&str] = &[
     "held",
     "pressed",
     "axis",
+    "set_cursor_free",
+    "cursor_free",
+    "pointer",
+    "pick",
+    "hovered",
+    "active_view",
+    "set_active_view",
     "send",
     "show_message",
     "event",

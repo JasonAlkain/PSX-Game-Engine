@@ -63,6 +63,9 @@ Each step runs for `ticks` ticks (60 per second):
 | `hold` | Actions held for every tick of the step |
 | `press` | Actions pressed on the step's first tick only |
 | `look` | Mouse look in degrees per tick, `[x, y]`: +x turns right, +y looks up |
+| `pointer` | Version 2: where the mouse cursor is over the view for every tick of the step, `[x, y]` from -1 to 1 (+x right, +y up, on a 4:3 view). It only matters while the game has freed the cursor (a [`psx.view`](mouse-and-views.md) or `set_cursor_free`); a click is `"press": ["interact"]` |
+
+Version 1 scripts are read unchanged; `pointer` needs `"version": 2`.
 
 The run stops early when the game finishes or quits. A script may run at
 most about 2.8 hours of game time.

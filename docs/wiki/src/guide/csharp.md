@@ -159,6 +159,8 @@ pitch, roll as X, Y, Z), entities are `Entity` values and a missing one is
 | --- | --- |
 | `ctx.Find(EntityRef field)` / `ctx.Find(string id)` | `ctx:find(id)` |
 | `ctx.Raycast(origin, direction, max, ignore)` returns `RaycastHit?` (`Entity`, `Distance`) | `ctx:raycast(...)` returns `entity, distance` |
+| `ctx.Pointer()` returns `Vector2?` | `ctx:pointer()` returns `x, y` |
+| `ctx.Pick(max)` returns `RaycastHit?` | `ctx:pick(max)` returns `entity, distance` |
 | `ctx.GetState(key)` returns `bool`, `long`, `double`, `string` or `null` | `ctx:get_state(key)` |
 | `ctx.SetState(key, value)` takes `bool`, `int`, `long`, `float`, `double`, `string` or `null` | `ctx:set_state(key, value)` |
 

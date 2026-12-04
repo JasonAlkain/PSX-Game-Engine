@@ -169,6 +169,13 @@ that does not exist (check with `ctx:exists(e)` first if it may be gone).
 | `ctx:held(action)` | Whether an input action (`"jump"`, `"interact"`, your own) is held this tick |
 | `ctx:pressed(action)` | Whether it was pressed this tick |
 | `ctx:axis(negative, positive)` | -1, 0 or 1 from two actions (`ctx:axis("move_left", "move_right")`) |
+| `ctx:set_cursor_free(free)` | `true` shows the mouse cursor and stops mouse look; a click (the `interact` action) then uses whatever the cursor points at. `false` captures it again. Resets to captured when a scene loads. See [Mouse cursor and fixed views](mouse-and-views.md) |
+| `ctx:cursor_free()` | Whether the cursor is free |
+| `ctx:pointer()` | Where the free cursor is over the game view: `x, y` from -1 to 1 (`x` right, `y` up), or `nil` while it is captured or outside the view |
+| `ctx:pick(max)` | The first solid collider under the free cursor within `max` m (default 100): `entity, distance`, or `nil` |
+| `ctx:hovered()` | The usable entity (one with a prompt) under the cursor or the player's aim, as of the last check, or `nil` |
+| `ctx:active_view()` | The active fixed view (`psx.view`), or `nil` |
+| `ctx:set_active_view(e)` | Switches to the fixed view `e`; `nil` returns to the player |
 | `ctx:send(e, message)` | Delivers a text message to the entity's behaviours (Rust or Lua) after this phase; they see this entity as `from` |
 | `ctx:show_message(text, seconds)` | Shows text on screen (default 3 s) |
 | `ctx:event(name, detail)` | Logs a game event, which headless test scripts can expect (`{"event": "custom", "name": name}`) |
