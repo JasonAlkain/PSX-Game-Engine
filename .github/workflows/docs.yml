@@ -1,8 +1,15 @@
 name: Docs
 
 # Builds the wiki (docs/wiki, mdBook) on every pull request that touches it,
-# and publishes it to GitHub Pages from main. Publishing needs Pages enabled
-# once: Settings > Pages > Build and deployment > Source: GitHub Actions.
+# and publishes it to GitHub Pages from main. Publishing needs Pages set once:
+# Settings > Pages > Build and deployment > Source: GitHub Actions.
+#
+# If Source is "Deploy from a branch" instead, GitHub's own
+# "pages-build-deployment" runs Jekyll over docs/ on every push to main and
+# replaces the wiki with a site that has no index page, so the wiki 404s
+# until the next wiki deploy. The "Check the Pages source" step below fails
+# with that message, and the daily run republishes the wiki so an overwrite
+# never lasts more than a day.
 
 on:
   push:
@@ -15,10 +22,15 @@ on:
       - "docs/wiki/**"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
+  # Republish daily so the live site heals itself if anything replaced it.
+  schedule:
+    - cron: "17 6 * * *"
 
+# Pull requests cancel their own older builds. Publishing from main never
+# cancels a deploy half way; a newer one waits for it instead.
 concurrency:
-  group: docs-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && format('docs-pr-{0}', github.ref) || 'docs-pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -62,3 +74,32 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
+      - name: Check the live wiki answers
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          for path in "" "print.html"; do
+            ok=""
+            for attempt in 1 2 3 4 5 6; do
+              code="$(curl -s -o /dev/null -w '%{http_code}' "${PAGE_URL}${path}")"
+              if [ "${code}" = "200" ]; then ok=1; break; fi
+              echo "${PAGE_URL}${path} answered ${code}, retrying"
+              sleep 10
+            done
+            if [ -z "${ok}" ]; then
+              echo "::error::${PAGE_URL}${path} did not answer 200 after deploy"
+              exit 1
+            fi
+            echo "${PAGE_URL}${path} OK"
+          done
+      - name: Check the Pages source (deploy still happened)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          build_type="$(gh api "repos/${GITHUB_REPOSITORY}/pages" --jq .build_type || echo unknown)"
+          echo "Pages build_type: ${build_type}"
+          if [ "${build_type}" = "legacy" ]; then
+            echo "::error title=Pages source is a branch::Settings > Pages > Source is 'Deploy from a branch', so GitHub's Jekyll build overwrites the wiki on every push to main. Set Source to 'GitHub Actions'."
+            exit 1
+          fi
