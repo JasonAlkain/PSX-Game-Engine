@@ -2,6 +2,18 @@
 
 Last updated: 2026-12-04 (HUD text and images, dialogue boxes, pixel font, Game UI settings; free mouse cursor, fixed views and clickable things, Seated point-and-click template; Assets panel manages scripts, folders, data files and deletes; scripting language chosen in the New project form; C# gameplay scripting on .NET 10, one script API for Lua and C#; scripts in the editor: Problems panel, Scripting settings, New Lua script; Lua gameplay scripting; Play mode pause, resume and step; audio mixer and sound preview; project look shared by scenes; scene workflow: new/save as/rename/move/delete; hierarchy search, collapse and drag-and-drop; project settings panel; dockable editor panels, toolbar, snapping, asset browser; editor-only workflow: project hub, automatic asset import, Build menu; crash and bug reporting; renamed to Copperframe Engine; Milestone 6: hardening and platform evidence; all six milestones implemented, Windows 11 automated checks run on 2026-11-05, hand checks outstanding).
 
+## Wiki stays published (2026-12-04, v0.16.2)
+
+The wiki at https://jasonalkain.github.io/PSX-Game-Engine/ was sometimes a
+404. Cause: the repository's Pages source was "Deploy from a branch"
+(main, `/docs`), so GitHub's own Jekyll build ran on every push to main and
+replaced the mdBook wiki with a Jekyll render of `docs/` that has no index
+page. The wiki came back only when a later push touched `docs/wiki`.
+The real fix is a repository setting: Settings > Pages > Source:
+**GitHub Actions**. `docs.yml` now also republishes daily, never cancels a
+deploy half way, checks the live site answers after each deploy, and fails
+with an explanation if the Pages source is a branch again.
+
 ## UI folder in Add component (2026-12-04, v0.16.1)
 
 `psx.interactable` and `psx.dialogue` moved from Behaviours > Engine >
