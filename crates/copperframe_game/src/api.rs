@@ -381,6 +381,13 @@ pub enum GameEvent {
     Message {
         text: String,
     },
+    /// A line of dialogue appeared ([`crate::Ctx::say`]).
+    Dialogue {
+        speaker: String,
+        text: String,
+    },
+    /// The last line of dialogue was closed.
+    DialogueFinished,
     /// Game-specific milestone (e.g. "door_opened").
     Custom {
         name: String,

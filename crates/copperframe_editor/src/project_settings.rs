@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use copperframe_assets::input::{self, BUTTON_NAMES, InputMap};
 use copperframe_assets::project::{
     AudioSettings, BusSettings, DisplaySettings, GraphicsStyle, MAX_GRAVITY, PhysicsSettings,
-    ProjectFile, StyleSettings,
+    ProjectFile, StyleSettings, UiSettings,
 };
 use copperframe_scene::{Command, LookSource};
 use egui::{Color32, RichText};
@@ -31,6 +31,7 @@ pub enum Page {
     General,
     Display,
     Look,
+    Ui,
     Input,
     Scripting,
     Physics,
@@ -39,10 +40,11 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [
+    pub const ALL: [Page; 9] = [
         Page::General,
         Page::Display,
         Page::Look,
+        Page::Ui,
         Page::Input,
         Page::Scripting,
         Page::Physics,
@@ -55,6 +57,7 @@ impl Page {
             Page::General => "General",
             Page::Display => "Window",
             Page::Look => "Look",
+            Page::Ui => "Game UI",
             Page::Input => "Input",
             Page::Scripting => "Scripting",
             Page::Physics => "Physics",
@@ -523,6 +526,7 @@ impl ProjectSettingsPanel {
                 Page::General => general(ui, session, draft),
                 Page::Display => display(ui, &mut draft.file.display),
                 Page::Look => self.look(ui, session, draft),
+                Page::Ui => game_ui(ui, session, &mut draft.file.ui),
                 Page::Input => self.input(ui, draft),
                 Page::Physics => physics(ui, &mut draft.file.physics),
                 Page::Audio => self.audio(ui, draft),
@@ -831,6 +835,91 @@ fn save_draft(
             false
         }
     }
+}
+
+/// Font files (`.ttf`, `.otf`) under the project's assets folder, as
+/// project-relative paths with `/`.
+fn font_files(session: &EditorSession) -> Vec<String> {
+    fn walk(dir: &Path, root: &Path, out: &mut Vec<String>, depth: usize) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() && depth < 8 {
+                walk(&path, root, out, depth + 1);
+            } else if path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf"))
+                && let Ok(rel) = path.strip_prefix(root)
+            {
+                let parts: Vec<String> = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                out.push(parts.join("/"));
+            }
+        }
+    }
+    let root = &session.project.root;
+    let mut out = Vec::new();
+    walk(&session.project.assets_dir(), root, &mut out, 0);
+    out.sort();
+    out
+}
+
+fn game_ui(ui: &mut egui::Ui, session: &EditorSession, u: &mut UiSettings) {
+    let fonts = font_files(session);
+    egui::Grid::new("project-ui")
+        .num_columns(2)
+        .spacing([12.0, 8.0])
+        .show(ui, |ui| {
+            ui.label("HUD font");
+            let current = match u.font.as_str() {
+                UiSettings::FONT_DEFAULT => "Default".to_owned(),
+                UiSettings::FONT_PIXEL => "Pixel (built in)".to_owned(),
+                other => other.to_owned(),
+            };
+            egui::ComboBox::from_id_salt("project-ui-font")
+                .selected_text(current)
+                .width(260.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut u.font,
+                        UiSettings::FONT_DEFAULT.to_owned(),
+                        "Default",
+                    );
+                    ui.selectable_value(
+                        &mut u.font,
+                        UiSettings::FONT_PIXEL.to_owned(),
+                        "Pixel (built in)",
+                    );
+                    for f in &fonts {
+                        ui.selectable_value(&mut u.font, f.clone(), f.as_str());
+                    }
+                });
+            ui.end_row();
+            ui.label("Dialogue speed");
+            ui.add(
+                egui::Slider::new(&mut u.dialogue_speed, 0.0..=200.0)
+                    .suffix(" characters/s")
+                    .max_decimals(0),
+            );
+            ui.end_row();
+        });
+    ui.add_space(6.0);
+    hint(
+        ui,
+        "The font of HUD text, interaction prompts, messages and dialogue boxes. \"Pixel\" is \
+         the engine's own crisp 5×7 font. To use your own, put a .ttf or .otf file in the \
+         assets folder (for example assets/fonts) and pick it here; the game's menus use it \
+         too.",
+    );
+    hint(
+        ui,
+        "Dialogue types out at this speed; 0 shows each line at once. The interact action \
+         (E or a left click) finishes a line, then shows the next.",
+    );
 }
 
 fn hint(ui: &mut egui::Ui, text: &str) {

@@ -12,6 +12,7 @@ pub const CAMERA_ZONE: &str = "psx.camera_zone";
 pub const SPIN: &str = "psx.spin";
 pub const VIEW: &str = "psx.view";
 pub const INTERACTABLE: &str = "psx.interactable";
+pub const DIALOGUE: &str = "psx.dialogue";
 
 /// Messages `psx.view` understands.
 pub const MSG_ACTIVATE: &str = "activate";
@@ -122,6 +123,32 @@ pub fn register(r: &mut Registry) {
         },
     );
     r.register_in(
+        "Engine/Interaction",
+        BehaviorDescriptor {
+            kind: DIALOGUE,
+            description: "Talks when used (it needs a collider): aiming or pointing at it shows \
+                          the prompt, and using it opens a dialogue box with `lines` (separate \
+                          lines with |). The interact action advances; the player waits until \
+                          the last line closes.",
+            fields: vec![
+                FieldDescriptor::text("prompt", "Talk", "shown while aiming or pointing at it"),
+                FieldDescriptor::text("speaker", "", "name shown above the text; empty = none"),
+                FieldDescriptor::text(
+                    "lines",
+                    "Hello.|Goodbye.",
+                    "what is said; | starts a new box",
+                ),
+                FieldDescriptor::text(
+                    "event",
+                    "",
+                    "game event logged when the conversation starts; empty = none",
+                ),
+                FieldDescriptor::bool("once", false, "can only be talked to once"),
+            ],
+            create: Talker::create,
+        },
+    );
+    r.register_in(
         "Engine/Motion",
         BehaviorDescriptor {
             kind: SPIN,
@@ -226,8 +253,9 @@ impl Behavior for Player {
     }
 
     fn fixed_update(&mut self, ctx: &mut Ctx, me: Entity) {
-        if ctx.active_view().is_some() {
-            // A fixed view owns the camera; the player waits where it is.
+        if ctx.active_view().is_some() || ctx.dialogue_active() {
+            // A fixed view owns the camera, or someone is talking; the
+            // player waits where it is.
             return;
         }
         let input = ctx.input().clone();
@@ -490,6 +518,64 @@ impl Behavior for Interactable {
                 name: self.event.clone(),
                 detail,
             });
+        }
+    }
+}
+
+pub struct Talker {
+    prompt: String,
+    speaker: String,
+    lines: Vec<String>,
+    event: String,
+    once: bool,
+    used: bool,
+}
+
+impl Talker {
+    fn create(p: &Params) -> Result<Box<dyn Behavior>, String> {
+        let prompt = p.text("prompt").trim().to_owned();
+        if prompt.is_empty() {
+            return Err("prompt must not be empty (it is what makes the entity usable)".into());
+        }
+        let lines: Vec<String> = p
+            .text("lines")
+            .split('|')
+            .map(|l| l.trim().to_owned())
+            .filter(|l| !l.is_empty())
+            .collect();
+        if lines.is_empty() {
+            return Err("lines must hold at least one line".into());
+        }
+        Ok(Box::new(Talker {
+            prompt,
+            speaker: p.text("speaker").trim().to_owned(),
+            lines,
+            event: p.text("event").trim().to_owned(),
+            once: p.bool("once"),
+            used: false,
+        }))
+    }
+}
+
+impl Behavior for Talker {
+    fn interaction_prompt(&self) -> Option<String> {
+        (!(self.once && self.used)).then(|| self.prompt.clone())
+    }
+
+    fn on_interact(&mut self, ctx: &mut Ctx, me: Entity, _by: Entity) {
+        if (self.once && self.used) || ctx.dialogue_active() {
+            return;
+        }
+        self.used = true;
+        if !self.event.is_empty() {
+            let detail = ctx.name(me);
+            ctx.log(crate::api::GameEvent::Custom {
+                name: self.event.clone(),
+                detail,
+            });
+        }
+        for line in &self.lines {
+            ctx.say(self.speaker.clone(), line.clone());
         }
     }
 }

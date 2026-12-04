@@ -7,9 +7,11 @@
 //!
 //! 1. Behaviours that appeared since the last tick get `start`.
 //! 2. Game `fixed_update`, then every behaviour's `fixed_update`.
-//! 3. Interaction: the free mouse cursor (or, while the cursor is captured,
-//!    the player's aim ray) picks the interactive entity; the interact
-//!    action delivers `on_interact`.
+//! 3. Dialogue: while a dialogue box shows, the interact action advances
+//!    it and nothing else is interactive. Otherwise interaction: the free
+//!    mouse cursor (or, while the cursor is captured, the player's aim
+//!    ray) picks the interactive entity; the interact action delivers
+//!    `on_interact`.
 //! 4. Deferred commands (spawn, despawn, messages) are applied.
 //! 5. World transforms are recomputed; kinematic bodies receive targets.
 //! 6. Physics steps; dynamic bodies write their poses back.
@@ -46,6 +48,7 @@ use crate::actions::{ActionState, names};
 use crate::animation::Animator;
 use crate::api::{Behavior, Entity, Game, GameEvent, Registry, ScriptDiagnostic, TimedEvent};
 use crate::audio::Audio;
+use crate::hud::{Dialogue, DialogueLine, DialogueStep, DialogueView, HudElement, MAX_ELEMENTS};
 use crate::physics::{BodyHandle, CharacterBody, MeshTriangles, Physics, QueryShape, RayHit};
 
 /// Fixed simulation rate.
@@ -118,13 +121,17 @@ impl CameraState {
     }
 }
 
-/// Text overlays requested by gameplay.
+/// On-screen UI requested by gameplay (see [`crate::hud`]).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Hud {
     /// Interaction prompt for this tick ("E: Open door").
     pub prompt: Option<String>,
     /// A message with the seconds it stays visible.
     pub message: Option<(String, f32)>,
+    /// Text and images placed by gameplay, by id.
+    pub elements: BTreeMap<String, HudElement>,
+    /// The dialogue box, while dialogue is showing.
+    pub dialogue: Option<DialogueView>,
 }
 
 /// Persistent game progress (saved by the player app in the user's data
@@ -184,6 +191,8 @@ pub struct Core {
     hovered: Option<Entity>,
     /// The entity of the active fixed view (`psx.view`), if any.
     active_view: Option<Entity>,
+    /// Queued dialogue lines and typing progress.
+    dialogue: Dialogue,
     pub state: GameState,
     events: Vec<TimedEvent>,
     commands: Vec<Cmd>,
@@ -559,6 +568,72 @@ impl Ctx<'_> {
     pub fn set_active_view(&mut self, view: Option<Entity>) {
         self.core.active_view = view;
     }
+    // --- HUD elements and dialogue ------------------------------------
+
+    /// Places (or replaces) the HUD element `id`. Fails, changing nothing,
+    /// when the element is invalid or the HUD already holds
+    /// [`MAX_ELEMENTS`] others.
+    pub fn set_hud(&mut self, id: impl Into<String>, element: HudElement) -> Result<(), String> {
+        let id = id.into();
+        if id.is_empty() || id.len() > 64 {
+            return Err("HUD element ids must be 1 to 64 bytes".into());
+        }
+        if let Some(p) = element.problem() {
+            return Err(p);
+        }
+        let elements = &mut self.core.hud.elements;
+        if !elements.contains_key(&id) && elements.len() >= MAX_ELEMENTS {
+            return Err(format!("the HUD holds at most {MAX_ELEMENTS} elements"));
+        }
+        elements.insert(id, element);
+        Ok(())
+    }
+    /// The HUD element `id`, if placed.
+    pub fn hud_element(&self, id: &str) -> Option<&HudElement> {
+        self.core.hud.elements.get(id)
+    }
+    /// Removes the HUD element `id` (nothing happens if there is none).
+    pub fn remove_hud(&mut self, id: &str) {
+        self.core.hud.elements.remove(id);
+    }
+    /// Removes every HUD element (not the prompt, message or dialogue).
+    pub fn clear_hud(&mut self) {
+        self.core.hud.elements.clear();
+    }
+    /// Queues a line of dialogue: a box at the bottom of the screen that
+    /// types the text out. The interact action completes the line, then
+    /// shows the next; while dialogue shows, the player stands still and
+    /// nothing else can be used. Each line is logged as a `dialogue` event
+    /// when it appears, and `dialogue_finished` after the last.
+    pub fn say(&mut self, speaker: impl Into<String>, text: impl Into<String>) {
+        let mut text: String = text.into();
+        if text.len() > crate::hud::MAX_TEXT_BYTES {
+            let mut end = crate::hud::MAX_TEXT_BYTES;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.truncate(end);
+        }
+        let line = DialogueLine {
+            speaker: speaker.into(),
+            text,
+        };
+        if let Some(shown) = self.core.dialogue.push(line) {
+            self.log(GameEvent::Dialogue {
+                speaker: shown.speaker,
+                text: shown.text,
+            });
+        }
+    }
+    /// Whether a dialogue box is showing.
+    pub fn dialogue_active(&self) -> bool {
+        self.core.dialogue.is_active()
+    }
+    /// Closes the dialogue box and drops the queued lines.
+    pub fn clear_dialogue(&mut self) {
+        self.core.dialogue.clear();
+    }
+
     /// Shows `text` for `seconds`.
     pub fn show_message(&mut self, text: impl Into<String>, seconds: f32) {
         let text = text.into();
@@ -814,6 +889,7 @@ impl Simulation {
                 cursor_free: false,
                 hovered: None,
                 active_view: None,
+                dialogue: Dialogue::default(),
                 state: GameState::new(),
                 events: Vec::new(),
                 commands: Vec::new(),
@@ -1127,6 +1203,7 @@ impl Simulation {
         self.core.cursor_free = false;
         self.core.hovered = None;
         self.core.active_view = None;
+        self.core.dialogue.clear();
         self.slots.clear();
         self.core.commands.clear();
         self.core.order_dirty = true;
@@ -1427,8 +1504,22 @@ impl Simulation {
         for i in 0..self.slots.len() {
             self.call(i, input, |b, ctx, me| b.fixed_update(ctx, me));
         }
-        // 3. interaction
-        self.resolve_interaction(input);
+        // 3. dialogue, else interaction
+        if self.core.dialogue.is_active() {
+            self.core.hovered = None;
+            let speed = self.core.assets.project.file.ui.dialogue_speed;
+            let advance = input.pressed(names::INTERACT);
+            match self.core.dialogue.tick(TICK_DT, speed, advance) {
+                DialogueStep::Nothing => {}
+                DialogueStep::Line(l) => self.ctx_log(GameEvent::Dialogue {
+                    speaker: l.speaker,
+                    text: l.text,
+                }),
+                DialogueStep::Finished => self.ctx_log(GameEvent::DialogueFinished),
+            }
+        } else {
+            self.resolve_interaction(input);
+        }
         // 4. deferred commands
         self.apply_commands(input);
         // 5. transforms and kinematic targets
@@ -1518,6 +1609,7 @@ impl Simulation {
         for (e, p) in emitters {
             self.core.audio.set_emitter_position(e, p);
         }
+        self.core.hud.dialogue = self.core.dialogue.view();
         let cam = self.current_camera();
         self.core.audio.set_listener(cam.position, cam.rotation());
         self.core.audio.update(f64::from(TICK_DT));

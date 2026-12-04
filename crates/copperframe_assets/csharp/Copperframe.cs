@@ -369,6 +369,64 @@ namespace Copperframe
             Unit("set_active_view"u8);
         }
 
+        // ---- HUD and dialogue ----------------------------------------
+
+        /// <summary>Places text on the HUD (replacing element <paramref name="id"/>). Units: the screen is 240 tall; <paramref name="anchor"/> is top_left, top, top_right, left, center, right, bottom_left, bottom or bottom_right.</summary>
+        public void HudText(string id, string text, float x = 0, float y = 0, float size = 8, string color = "#ffffff", string anchor = "top_left")
+        {
+            Begin();
+            count = 2;
+            Arg(x);
+            Arg(y);
+            Arg(size);
+            byte[] c = System.Text.Encoding.UTF8.GetBytes(color);
+            byte[] a = System.Text.Encoding.UTF8.GetBytes(anchor);
+            fixed (byte* pc = c)
+            fixed (byte* pa = a)
+            {
+                args[count++] = Internal.NativeValue.Str(pc, c.Length);
+                args[count++] = Internal.NativeValue.Str(pa, a.Length);
+                Call("hud_text"u8, id, text, 0, 1);
+            }
+        }
+
+        /// <summary>Places an image (a project-relative PNG or JPEG path) on the HUD. A width or height of 0 uses the image's own size.</summary>
+        public void HudImage(string id, string path, float x = 0, float y = 0, float width = 0, float height = 0, string anchor = "top_left")
+        {
+            Begin();
+            count = 2;
+            Arg(x);
+            Arg(y);
+            Arg(width);
+            Arg(height);
+            byte[] a = System.Text.Encoding.UTF8.GetBytes(anchor);
+            fixed (byte* pa = a)
+            {
+                args[count++] = Internal.NativeValue.Str(pa, a.Length);
+                Call("hud_image"u8, id, path, 0, 1);
+            }
+        }
+
+        /// <summary>Removes a HUD element.</summary>
+        public void HudRemove(string id) => CallStr("hud_remove"u8, id);
+
+        /// <summary>Removes every HUD element.</summary>
+        public void HudClear() { Begin(); Unit("hud_clear"u8); }
+
+        /// <summary>Queues a line of dialogue (the interact action advances it).</summary>
+        public void Say(string text, string speaker = "")
+        {
+            Begin();
+            count = 2;
+            Call("say"u8, text, speaker, 0, 1);
+        }
+
+        /// <summary>Whether a dialogue box is showing.</summary>
+        public bool DialogueActive() { Begin(); Call("dialogue_active"u8); return OutBool(0); }
+
+        /// <summary>Closes the dialogue box and drops queued lines.</summary>
+        public void ClearDialogue() { Begin(); Unit("clear_dialogue"u8); }
+
         // ---- messages, events, state and flow -----------------------
 
         /// <summary>Delivers a text message to the entity's behaviours after this phase.</summary>

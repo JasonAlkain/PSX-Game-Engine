@@ -176,6 +176,13 @@ that does not exist (check with `ctx:exists(e)` first if it may be gone).
 | `ctx:hovered()` | The usable entity (one with a prompt) under the cursor or the player's aim, as of the last check, or `nil` |
 | `ctx:active_view()` | The active fixed view (`psx.view`), or `nil` |
 | `ctx:set_active_view(e)` | Switches to the fixed view `e`; `nil` returns to the player |
+| `ctx:hud_text(id, text, x, y, size, color, anchor)` | Places text on the HUD as element `id` (replacing one with that id). Units: the screen is 240 tall; `x, y` offset from `anchor` (default `"top_left"`; also `top`, `top_right`, `left`, `center`, `right`, `bottom_left`, `bottom`, `bottom_right`), +y down. `size` defaults to 8, `color` to `"#ffffff"`. See [HUD and dialogue](hud-and-dialogue.md) |
+| `ctx:hud_image(id, path, x, y, width, height, anchor)` | Places a PNG or JPEG (project-relative path, for example `"assets/ui/map.png"`) on the HUD. A `width` or `height` of 0 (the default) uses the image's own size, keeping its aspect |
+| `ctx:hud_remove(id)` | Removes a HUD element |
+| `ctx:hud_clear()` | Removes every HUD element |
+| `ctx:say(text, speaker)` | Queues a line in the dialogue box (`speaker` optional). The interact action finishes a line, then shows the next; the player waits meanwhile |
+| `ctx:dialogue_active()` | Whether the dialogue box is showing |
+| `ctx:clear_dialogue()` | Closes the dialogue box and drops queued lines |
 | `ctx:send(e, message)` | Delivers a text message to the entity's behaviours (Rust or Lua) after this phase; they see this entity as `from` |
 | `ctx:show_message(text, seconds)` | Shows text on screen (default 3 s) |
 | `ctx:event(name, detail)` | Logs a game event, which headless test scripts can expect (`{"event": "custom", "name": name}`) |

@@ -776,3 +776,83 @@ fn pointer_rays_go_through_the_cursor() {
     let (_, d) = pointer_ray(&left, Vec2::ZERO, 1.0);
     assert!((d - Vec3::NEG_X).length() < 1e-5);
 }
+
+/// Clicking a `psx.dialogue` opens the box; the interact action finishes
+/// each line, then moves on; the player waits; events mark each line.
+#[test]
+fn dialogue_types_out_advances_and_blocks_interaction() {
+    let root = std::env::temp_dir().join(format!("psx_sim_talk_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let project = Project::create(&root, "Talk").unwrap();
+    let mut scene = Scene::new("Radio");
+    let mut view = SceneEntity::new("View");
+    view.transform = Transform::from_translation(Vec3::new(0.0, 1.0, 0.0));
+    view.behaviors = vec![BehaviorComponent::new("psx.view")];
+    let mut radio = boxed(
+        "Radio",
+        Vec3::new(0.0, 1.0, -2.0),
+        Vec3::new(0.6, 0.4, 0.3),
+        BodyKind::Static,
+    );
+    radio.behaviors = vec![
+        BehaviorComponent::new("psx.dialogue")
+            .with("speaker", "Radio")
+            .with("lines", "Can you hear me?|Stay put.")
+            .with("event", "radio_used")
+            .with("once", true),
+    ];
+    scene.entities = vec![view, radio];
+    let path = project.startup_scene_path();
+    copperframe_scene::save_scene(&scene, &path).unwrap();
+    let mut sim = Simulation::new(project, Box::new(TestGame), Audio::silent());
+    sim.load_scene_file(&path).unwrap();
+    let at = |pressed: &[&str]| {
+        ActionState::scripted(&[], pressed, Vec2::ZERO).with_pointer(Some(Vec2::ZERO), 4.0 / 3.0)
+    };
+    for _ in 0..3 {
+        sim.tick(&at(&[]));
+    }
+    assert_eq!(sim.hud().prompt.as_deref(), Some("Talk"));
+    sim.tick(&at(&[names::INTERACT]));
+    sim.tick(&at(&[]));
+    let d = sim.hud().dialogue.clone().expect("dialogue box");
+    assert_eq!(
+        (d.speaker.as_str(), d.text.as_str()),
+        ("Radio", "Can you hear me?")
+    );
+    assert!(d.more && !d.complete());
+    // Nothing is interactive while it shows.
+    assert_eq!(sim.hud().prompt, None);
+    assert_eq!(sim.hovered(), None);
+    // First press completes the line, second shows the next.
+    sim.tick(&at(&[names::INTERACT]));
+    assert!(sim.hud().dialogue.as_ref().unwrap().complete());
+    sim.tick(&at(&[names::INTERACT]));
+    assert_eq!(sim.hud().dialogue.as_ref().unwrap().text, "Stay put.");
+    // At 40 characters per second, 9 characters take under a second.
+    for _ in 0..60 {
+        sim.tick(&at(&[]));
+    }
+    assert!(sim.hud().dialogue.as_ref().unwrap().complete());
+    sim.tick(&at(&[names::INTERACT]));
+    assert!(sim.hud().dialogue.is_none());
+    // `once`: no prompt any more.
+    sim.tick(&at(&[]));
+    assert_eq!(sim.hud().prompt, None);
+    let events = sim.take_events();
+    let has = |want: &GameEvent| events.iter().any(|t| &t.event == want);
+    assert!(has(&GameEvent::Custom {
+        name: "radio_used".into(),
+        detail: "Radio".into()
+    }));
+    assert!(has(&GameEvent::Dialogue {
+        speaker: "Radio".into(),
+        text: "Can you hear me?".into()
+    }));
+    assert!(has(&GameEvent::Dialogue {
+        speaker: "Radio".into(),
+        text: "Stay put.".into()
+    }));
+    assert!(has(&GameEvent::DialogueFinished));
+    std::fs::remove_dir_all(&root).unwrap();
+}

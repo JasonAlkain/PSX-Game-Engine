@@ -8,6 +8,8 @@
 //!   sensors, ray casts).
 //! - [`animation`]: skeletal animation playback and crossfades.
 //! - [`audio`]: kira integration (buses, spatial emitters, listener).
+//! - [`hud`]: HUD text and images, dialogue boxes; [`pixel_font`]: the
+//!   built-in pixel font.
 //! - [`bench`]: offscreen frame and tick timing (`--bench`).
 //! - [`control`]: editor Pause/Resume/Step of a running game
 //!   (`--control stdin`).
@@ -25,9 +27,11 @@ pub mod builtin;
 pub mod control;
 pub mod csharp;
 pub mod headless;
+pub mod hud;
 pub mod launch;
 pub mod lua;
 pub mod physics;
+pub mod pixel_font;
 pub mod player;
 pub mod script_api;
 pub mod settings;
