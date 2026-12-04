@@ -482,7 +482,7 @@ return {
     ctx:say("Second")
     ctx:set_state("talking", ctx:dialogue_active())
     local ok, err = pcall(function() ctx:hud_text("bad", "x", 0, 0, 8, "orange") end)
-    ctx:set_state("bad_colour", err)
+    ctx:set_state("bad_colour", tostring(err))
   end,
 }
 "##;
