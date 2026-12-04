@@ -27,14 +27,14 @@ use crate::import::{CpuTexture, ImportError, ImportedModel};
 use crate::meta::{self, AssetKind, AssetMeta, ImportSettings, MetaError};
 pub use crate::project_settings::{
     AudioSettings, BuildSettings, BusSettings, DisplaySettings, GraphicsStyle, MAX_GRAVITY,
-    PhysicsSettings, ScriptingSettings, StyleSettings, file_slug,
+    PhysicsSettings, ScriptingSettings, StyleSettings, UiSettings, file_slug,
 };
 
 pub const PROJECT_FILE: &str = "project.json";
 pub const PROJECT_FORMAT: &str = "psx_project";
 /// Version 2 added the `display`, `style`, `build` and `physics` sections;
-/// 3 `style.look`; 4 `audio`; 5 `scripting`; 6 `scripting.csharp`.
-pub const PROJECT_VERSION: u32 = 6;
+/// 3 `style.look`; 4 `audio`; 5 `scripting`; 6 `scripting.csharp`; 7 `ui`.
+pub const PROJECT_VERSION: u32 = 7;
 pub const ASSETS_DIR: &str = "assets";
 pub const SCENES_DIR: &str = "scenes";
 pub const LOCK_FILE: &str = ".psx/editor.lock";
@@ -62,6 +62,9 @@ pub struct ProjectFile {
     /// changes nothing for a project without `.lua` files.
     #[serde(default)]
     pub scripting: ScriptingSettings,
+    /// Since version 7: HUD font and dialogue speed.
+    #[serde(default)]
+    pub ui: UiSettings,
 }
 
 impl ProjectFile {
@@ -96,6 +99,16 @@ impl ProjectFile {
         }
         if let Some(p) = self.audio.problem() {
             return Err(p);
+        }
+        if let Some(p) = self.ui.problem() {
+            return Err(p);
+        }
+        if let Some(file) = self.ui.font_file()
+            && !is_safe_relative(file)
+        {
+            return Err(format!(
+                "ui.font `{file}` must be a relative path inside the project"
+            ));
         }
         self.style
             .look
@@ -177,6 +190,7 @@ impl Project {
             physics: PhysicsSettings::default(),
             audio: AudioSettings::default(),
             scripting: ScriptingSettings::default(),
+            ui: UiSettings::default(),
         };
         let project = Project {
             root: root.to_path_buf(),
@@ -1258,7 +1272,7 @@ mod tests {
         );
         p.save().unwrap();
         let text = std::fs::read_to_string(root.join(PROJECT_FILE)).unwrap();
-        assert!(text.contains("\"version\": 6") && text.contains("\"scripting\""));
+        assert!(text.contains("\"version\": 7") && text.contains("\"scripting\""));
         let again = Project::open(&root).unwrap();
         assert_eq!(again.file.scripting, p.file.scripting);
         std::fs::remove_dir_all(&root).unwrap();
@@ -1276,6 +1290,7 @@ mod tests {
         let p = Project::open(&root).unwrap();
         assert_eq!(p.file.version, 5);
         assert!(!p.file.scripting.lua && !p.file.scripting.csharp);
+        assert_eq!(p.file.ui, UiSettings::default());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1293,6 +1308,16 @@ mod tests {
         f = p.file.clone();
         f.build.check_script = "/abs/x.script.json".into();
         assert!(f.check().is_err());
+        f = p.file.clone();
+        f.ui.font = "assets/fonts/tiny.ttf".into();
+        assert!(f.check().is_ok());
+        f.ui.font = "../tiny.ttf".into();
+        assert!(f.check().unwrap_err().contains("ui.font"));
+        f.ui.font = "assets/fonts/tiny.png".into();
+        assert!(f.check().unwrap_err().contains("ui.font"));
+        f.ui.font = UiSettings::FONT_PIXEL.into();
+        f.ui.dialogue_speed = -1.0;
+        assert!(f.check().unwrap_err().contains("dialogue_speed"));
         // A bad value in the file stops it opening with a clear message.
         let text = std::fs::read_to_string(root.join(PROJECT_FILE))
             .unwrap()

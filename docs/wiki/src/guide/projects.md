@@ -65,7 +65,7 @@ exist yet, or must be empty.
 | --- | --- |
 | **Empty** | One scene with no entities |
 | **Starter scene** | A floor, a spinning cube and a first-person player. Press **Play** and walk around immediately |
-| **Seated point-and-click** | A desk you sit at, with a terminal and a note to click with the mouse cursor and two fixed views. No code; see [Mouse cursor and fixed views](mouse-and-views.md) |
+| **Seated point-and-click** | A desk you sit at, with a terminal, a note and a radio (dialogue) to click with the mouse cursor and two fixed views. No code; see [Mouse cursor and fixed views](mouse-and-views.md) |
 | **The Lever Room demo** | A copy of the example game: its models, textures, sounds, scene, test script and Rust gameplay code |
 
 ### Choosing a gameplay language

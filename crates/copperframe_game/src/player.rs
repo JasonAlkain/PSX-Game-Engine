@@ -138,6 +138,11 @@ struct Running {
     /// Where the game view was drawn last frame: x, y, width, height in
     /// window pixels (for turning the cursor into a pointer ray).
     view_rect: Option<[f32; 4]>,
+    /// HUD images by project-relative path (`None`: could not be loaded),
+    /// with their size in pixels.
+    hud_textures: std::collections::HashMap<String, Option<(egui::TextureHandle, [f32; 2])>>,
+    /// The project's UI font is the built-in pixel font.
+    pixel_font: bool,
     focused: bool,
     minimized: bool,
     /// Messages shown in the corner for a few seconds (warnings, saves).
@@ -275,6 +280,8 @@ impl Running {
             cursor_captured: false,
             cursor_px: None,
             view_rect: None,
+            hud_textures: Default::default(),
+            pixel_font: false,
             focused: true,
             minimized: size.width == 0 || size.height == 0,
             notices: warnings.into_iter().map(|w| (w, now)).collect(),
@@ -292,6 +299,7 @@ impl Running {
             },
         };
         running.set_screen(screen);
+        running.load_ui_font();
         running.show_script_problems();
         if running.control.is_some() {
             // Tells the editor the game is up and listening.
@@ -310,6 +318,78 @@ impl Running {
                 control::report_problem(&d);
             }
         }
+    }
+
+    /// Applies the project's UI font: the built-in pixel font for the HUD,
+    /// or a `.ttf`/`.otf` file for the HUD and the menus.
+    fn load_ui_font(&mut self) {
+        let ui = self.sim.project().file.ui.clone();
+        self.pixel_font = ui.font.trim() == copperframe_assets::project::UiSettings::FONT_PIXEL;
+        let Some(file) = ui.font_file() else {
+            return;
+        };
+        let path = self.sim.project().resolve(file);
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                let mut fonts = egui::FontDefinitions::default();
+                fonts.font_data.insert(
+                    "game".to_owned(),
+                    Arc::new(egui::FontData::from_owned(bytes)),
+                );
+                fonts
+                    .families
+                    .entry(egui::FontFamily::Proportional)
+                    .or_default()
+                    .insert(0, "game".to_owned());
+                self.egui_ctx.set_fonts(fonts);
+            }
+            Err(e) => self.notice(format!("UI font {}: {e}", path.display())),
+        }
+    }
+
+    /// Loads the images HUD elements name that are not loaded yet.
+    fn load_hud_images(&mut self) {
+        let wanted: Vec<String> = self
+            .sim
+            .hud()
+            .elements
+            .values()
+            .filter_map(|e| match &e.content {
+                crate::hud::HudContent::Image { path, .. } => Some(path.clone()),
+                crate::hud::HudContent::Text { .. } => None,
+            })
+            .filter(|p| !self.hud_textures.contains_key(p))
+            .collect();
+        for path in wanted {
+            let loaded = self.load_hud_image(&path);
+            if let Err(e) = &loaded {
+                self.notice(format!("HUD image {path}: {e}"));
+            }
+            self.hud_textures.insert(path, loaded.ok());
+        }
+    }
+
+    fn load_hud_image(&self, path: &str) -> Result<(egui::TextureHandle, [f32; 2]), String> {
+        let inside = !path.is_empty()
+            && std::path::Path::new(path)
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)));
+        if !inside {
+            return Err("must be a relative path inside the project".into());
+        }
+        let file = self.sim.project().resolve(path);
+        let settings = copperframe_assets::ImportSettings {
+            max_texture_size: 4096,
+            ..Default::default()
+        };
+        let t = copperframe_assets::import_texture(&file, &settings).map_err(|e| e.to_string())?;
+        let size = [t.width as usize, t.height as usize];
+        let image = egui::ColorImage::from_rgba_unmultiplied(size, &t.rgba);
+        // Nearest filtering keeps pixel art crisp when scaled up.
+        let handle = self
+            .egui_ctx
+            .load_texture(path, image, egui::TextureOptions::NEAREST);
+        Ok((handle, [t.width as f32, t.height as f32]))
     }
 
     fn notice(&mut self, text: impl Into<String>) {
@@ -663,6 +743,16 @@ impl Running {
             .retain(|(_, t)| t.elapsed().as_secs_f32() < NOTICE_SECS);
 
         // UI.
+        self.load_hud_images();
+        let hud_images: std::collections::HashMap<String, (egui::TextureId, [f32; 2])> = self
+            .hud_textures
+            .iter()
+            .filter_map(|(k, v)| v.as_ref().map(|(h, s)| (k.clone(), (h.id(), *s))))
+            .collect();
+        let ppp = self.egui_ctx.pixels_per_point();
+        let view_rect = self.view_rect.map(|[x, y, w, h]| {
+            egui::Rect::from_min_size(egui::pos2(x / ppp, y / ppp), egui::vec2(w, h) / ppp)
+        });
         let raw = self.egui_state.take_egui_input(&self.window);
         let mut actions = Vec::new();
         let mut full = {
@@ -678,6 +768,9 @@ impl Running {
                 hud: self.sim.hud(),
                 cursor_free: self.sim.cursor_free(),
                 hovering: self.sim.hovered().is_some(),
+                view_rect,
+                pixel_font: self.pixel_font,
+                hud_images: &hud_images,
                 notices: &self.notices,
                 editor_paused: self
                     .pacing
@@ -1050,6 +1143,12 @@ struct MenuUi<'a> {
     cursor_free: bool,
     /// Something usable is under the cursor or aim.
     hovering: bool,
+    /// Where the game view is, in points (HUD elements are placed on it).
+    view_rect: Option<egui::Rect>,
+    /// Draw HUD text in the built-in pixel font.
+    pixel_font: bool,
+    /// Loaded HUD images by path: texture and size in pixels.
+    hud_images: &'a std::collections::HashMap<String, (egui::TextureId, [f32; 2])>,
     notices: &'a [(String, Instant)],
     /// "Paused by the editor" banner text, while paused from the editor.
     editor_paused: Option<String>,
@@ -1314,6 +1413,7 @@ impl MenuUi<'_> {
         } else {
             None
         };
+        let talking = self.hud.dialogue.is_some();
         if self.cursor_free {
             if self.hovering {
                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1322,37 +1422,111 @@ impl MenuUi<'_> {
             // Keep egui's cursor hidden too while captured (it would show
             // the cursor again when its icon changes).
             ctx.set_cursor_icon(egui::CursorIcon::None);
-            // Crosshair.
-            let stroke = egui::Stroke::new(1.5, egui::Color32::from_white_alpha(170));
-            painter.line_segment([c - egui::vec2(6.0, 0.0), c + egui::vec2(6.0, 0.0)], stroke);
-            painter.line_segment([c - egui::vec2(0.0, 6.0), c + egui::vec2(0.0, 6.0)], stroke);
+            if !talking {
+                // Crosshair.
+                let stroke = egui::Stroke::new(1.5, egui::Color32::from_white_alpha(170));
+                painter.line_segment([c - egui::vec2(6.0, 0.0), c + egui::vec2(6.0, 0.0)], stroke);
+                painter.line_segment([c - egui::vec2(0.0, 6.0), c + egui::vec2(0.0, 6.0)], stroke);
+            }
         }
-        let text = |pos: egui::Pos2, anchor: egui::Align2, s: &str, size: f32| {
-            let font = egui::FontId::proportional(size);
-            let galley_rect = painter.text(
-                pos + egui::vec2(2.0, 2.0),
-                anchor,
-                s,
-                font.clone(),
-                egui::Color32::BLACK,
-            );
-            let _ = galley_rect;
-            painter.text(pos, anchor, s, font, egui::Color32::WHITE);
+        let font = HudFont {
+            pixel: self.pixel_font,
         };
+        // Gameplay's elements, in id order, over the game view.
+        let view = self.view_rect.unwrap_or(rect);
+        let unit = view.height() / crate::hud::CANVAS_HEIGHT;
+        if unit > 0.0 {
+            for el in self.hud.elements.values() {
+                self.hud_element(&painter, &font, view, unit, el);
+            }
+        }
         if let Some(p) = &self.hud.prompt {
             match pointer {
                 // Beside the cursor, so it reads as a tooltip.
-                Some(at) => text(at + egui::vec2(18.0, 14.0), egui::Align2::LEFT_TOP, p, 20.0),
-                None => text(c + egui::vec2(0.0, 48.0), egui::Align2::CENTER_TOP, p, 22.0),
+                Some(at) => font.text(
+                    &painter,
+                    at + egui::vec2(18.0, 14.0),
+                    egui::Align2::LEFT_TOP,
+                    p,
+                    20.0,
+                    egui::Color32::WHITE,
+                ),
+                None => font.text(
+                    &painter,
+                    c + egui::vec2(0.0, 48.0),
+                    egui::Align2::CENTER_TOP,
+                    p,
+                    22.0,
+                    egui::Color32::WHITE,
+                ),
             }
         }
         if let Some((m, _)) = &self.hud.message {
-            text(
-                egui::pos2(c.x, rect.bottom() - 80.0),
+            let above = if talking { view.height() * 0.32 } else { 80.0 };
+            font.text(
+                &painter,
+                egui::pos2(c.x, view.bottom() - above),
                 egui::Align2::CENTER_BOTTOM,
                 m,
                 24.0,
+                egui::Color32::WHITE,
             );
+        }
+        if let (Some(d), true) = (&self.hud.dialogue, unit > 0.0) {
+            let blink = ctx.input(|i| i.time).fract() < 0.6;
+            dialogue_box(&painter, &font, view, unit, d, blink);
+            if !d.complete() {
+                // Keep typing visible.
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    fn hud_element(
+        &self,
+        painter: &egui::Painter,
+        font: &HudFont,
+        view: egui::Rect,
+        unit: f32,
+        el: &crate::hud::HudElement,
+    ) {
+        use crate::hud::HudContent;
+        let canvas = (view.width() / unit, crate::hud::CANVAS_HEIGHT);
+        let to_screen = |(x, y): (f32, f32)| view.min + egui::vec2(x, y) * unit;
+        match &el.content {
+            HudContent::Text { text, size, color } => {
+                let color = rgba(*color);
+                let (w, h) = font.measure(painter, text, size * unit);
+                let at = el.anchor.place(canvas, (el.x, el.y), (w / unit, h / unit));
+                font.text(
+                    painter,
+                    to_screen(at),
+                    egui::Align2::LEFT_TOP,
+                    text,
+                    size * unit,
+                    color,
+                );
+            }
+            HudContent::Image {
+                path,
+                width,
+                height,
+                tint,
+            } => {
+                let Some(&(id, [iw, ih])) = self.hud_images.get(path) else {
+                    return;
+                };
+                let (w, h) = match (*width > 0.0, *height > 0.0) {
+                    (true, true) => (*width, *height),
+                    (true, false) => (*width, *width * ih / iw.max(1.0)),
+                    (false, true) => (*height * iw / ih.max(1.0), *height),
+                    (false, false) => (iw, ih),
+                };
+                let at = el.anchor.place(canvas, (el.x, el.y), (w, h));
+                let r = egui::Rect::from_min_size(to_screen(at), egui::vec2(w, h) * unit);
+                let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                painter.image(id, r, uv, rgba(*tint));
+            }
         }
     }
 
@@ -1384,6 +1558,176 @@ impl MenuUi<'_> {
                     });
                 }
             });
+    }
+}
+
+fn rgba(c: crate::hud::Rgba) -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
+}
+
+/// Draws HUD text in the project's font: egui's proportional font (the
+/// project's own `.ttf` when set) or the built-in pixel font.
+struct HudFont {
+    pixel: bool,
+}
+
+impl HudFont {
+    /// Points per font pixel for text `size` points tall (whole points
+    /// above 1, so pixels stay square and even).
+    fn pixel_scale(size: f32) -> f32 {
+        let s = size / crate::pixel_font::CELL_H as f32;
+        if s >= 1.0 { s.round() } else { s.max(0.25) }
+    }
+
+    fn measure(&self, painter: &egui::Painter, text: &str, size: f32) -> (f32, f32) {
+        if self.pixel {
+            let lines = crate::pixel_font::wrap(text, None);
+            let (w, h) = crate::pixel_font::measure(&lines);
+            let s = Self::pixel_scale(size);
+            (w as f32 * s, h as f32 * s)
+        } else {
+            let g = painter.layout_no_wrap(
+                text.to_owned(),
+                egui::FontId::proportional(size),
+                egui::Color32::WHITE,
+            );
+            (g.size().x, g.size().y)
+        }
+    }
+
+    /// Text with a one-pixel drop shadow, placed by `anchor` at `pos`.
+    fn text(
+        &self,
+        painter: &egui::Painter,
+        pos: egui::Pos2,
+        anchor: egui::Align2,
+        text: &str,
+        size: f32,
+        color: egui::Color32,
+    ) {
+        let shadow = egui::Color32::from_black_alpha(color.a());
+        if self.pixel {
+            let (w, h) = self.measure(painter, text, size);
+            let min = anchor.anchor_size(pos, egui::vec2(w, h)).min;
+            let s = Self::pixel_scale(size);
+            let lines = crate::pixel_font::wrap(text, None);
+            draw_pixels(painter, &lines, min + egui::vec2(s, s), s, shadow);
+            draw_pixels(painter, &lines, min, s, color);
+        } else {
+            let font = egui::FontId::proportional(size);
+            let off = (size / 12.0).max(1.0);
+            painter.text(
+                pos + egui::vec2(off, off),
+                anchor,
+                text,
+                font.clone(),
+                shadow,
+            );
+            painter.text(pos, anchor, text, font, color);
+        }
+    }
+}
+
+fn draw_pixels(
+    painter: &egui::Painter,
+    lines: &[String],
+    origin: egui::Pos2,
+    scale: f32,
+    color: egui::Color32,
+) {
+    for (x, y) in crate::pixel_font::pixels(lines) {
+        let min = origin + egui::vec2(x as f32, y as f32) * scale;
+        painter.rect_filled(
+            egui::Rect::from_min_size(min, egui::vec2(scale, scale)),
+            0.0,
+            color,
+        );
+    }
+}
+
+/// The dialogue box: along the bottom of the view, the speaker's name on a
+/// plate above it, the revealed text wrapped inside, and a blinking marker
+/// once the line is complete.
+fn dialogue_box(
+    painter: &egui::Painter,
+    font: &HudFont,
+    view: egui::Rect,
+    unit: f32,
+    d: &crate::hud::DialogueView,
+    blink: bool,
+) {
+    let margin = 8.0 * unit;
+    let height = 56.0 * unit;
+    let pad = 7.0 * unit;
+    let size = 10.0 * unit;
+    let boxr = egui::Rect::from_min_max(
+        egui::pos2(view.left() + margin, view.bottom() - margin - height),
+        egui::pos2(view.right() - margin, view.bottom() - margin),
+    );
+    let fill = egui::Color32::from_rgba_unmultiplied(8, 8, 16, 220);
+    let stroke = egui::Stroke::new(unit.max(1.0), egui::Color32::from_gray(200));
+    painter.rect(boxr, 0.0, fill, stroke, egui::StrokeKind::Inside);
+    if !d.speaker.is_empty() {
+        let (w, h) = font.measure(painter, &d.speaker, size);
+        let plate = egui::Rect::from_min_size(
+            boxr.left_top() + egui::vec2(pad, -h - pad),
+            egui::vec2(w + pad * 2.0, h + pad * 1.2),
+        );
+        painter.rect(plate, 0.0, fill, stroke, egui::StrokeKind::Inside);
+        font.text(
+            painter,
+            plate.left_top() + egui::vec2(pad, pad * 0.6),
+            egui::Align2::LEFT_TOP,
+            &d.speaker,
+            size,
+            egui::Color32::from_rgb(255, 214, 120),
+        );
+    }
+    let inner = boxr.shrink(pad);
+    let color = egui::Color32::WHITE;
+    if font.pixel {
+        let s = HudFont::pixel_scale(size);
+        let cols = (inner.width() / (crate::pixel_font::CELL_W as f32 * s)).floor() as usize;
+        // Wrap the whole line, then reveal, so words do not jump lines.
+        let full = crate::pixel_font::wrap(&d.text, Some(cols.max(1)));
+        let mut left = d.shown;
+        let lines: Vec<String> = full
+            .iter()
+            .map(|l| {
+                let n = l.chars().count().min(left);
+                left -= n;
+                // The space a wrap removed counts as a character too.
+                left = left.saturating_sub(1);
+                l.chars().take(n).collect()
+            })
+            .collect();
+        draw_pixels(
+            painter,
+            &lines,
+            inner.left_top() + egui::vec2(s, s),
+            s,
+            egui::Color32::BLACK,
+        );
+        draw_pixels(painter, &lines, inner.left_top(), s, color);
+    } else {
+        let galley = painter.layout(
+            d.visible().to_owned(),
+            egui::FontId::proportional(size),
+            color,
+            inner.width(),
+        );
+        painter.galley(inner.left_top(), galley, color);
+    }
+    if d.complete() && blink {
+        let marker = if d.more { "v" } else { "x" };
+        font.text(
+            painter,
+            boxr.right_bottom() - egui::vec2(pad, pad * 0.6),
+            egui::Align2::RIGHT_BOTTOM,
+            marker,
+            size,
+            color,
+        );
     }
 }
 

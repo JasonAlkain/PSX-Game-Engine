@@ -14,6 +14,7 @@ use serde_json::Value as Json;
 use copperframe_assets::project::Project;
 
 use crate::api::{Entity, GameEvent, Registry, ScriptDiagnostic};
+use crate::hud::{self, HudElement};
 use crate::sim::Ctx;
 
 /// Loads the project's scripts of every language that is on in
@@ -221,6 +222,26 @@ impl Args<'_> {
     }
 }
 
+/// Optional colour argument (`"#rrggbb"`, default white).
+fn color(a: &Args, i: usize) -> Result<hud::Rgba, String> {
+    match a.opt_str(i)? {
+        None => Ok(hud::WHITE),
+        Some(s) => hud::parse_color(&s)
+            .ok_or_else(|| format!("argument {i}: `{s}` is not a colour like \"#ffcc00\"")),
+    }
+}
+
+/// Optional anchor argument (`"top_left"` by default).
+fn anchor(a: &Args, i: usize) -> Result<hud::Anchor, String> {
+    match a.opt_str(i)? {
+        None => Ok(hud::Anchor::default()),
+        Some(s) => hud::Anchor::parse(&s).ok_or_else(|| {
+            let names: Vec<&str> = hud::Anchor::ALL.iter().map(|a| a.name()).collect();
+            format!("argument {i}: `{s}` is not one of {}", names.join(", "))
+        }),
+    }
+}
+
 fn missing(e: Entity) -> String {
     format!("entity {} has no transform (despawned?)", entity_value(e))
 }
@@ -394,6 +415,45 @@ fn run(ctx: &mut Ctx, me: Entity, name: &str, a: &Args) -> Result<Vec<ScriptValu
             none()
         }
 
+        // HUD and dialogue.
+        "hud_text" => {
+            let (id, text) = (a.str(1)?, a.str(2)?);
+            let el = HudElement::text(text)
+                .at(a.opt_num(3)?.unwrap_or(0.0), a.opt_num(4)?.unwrap_or(0.0))
+                .sized(a.opt_num(5)?.unwrap_or(hud::DEFAULT_TEXT_SIZE), 0.0)
+                .colored(color(a, 6)?)
+                .anchored(anchor(a, 7)?);
+            ctx.set_hud(id, el)?;
+            none()
+        }
+        "hud_image" => {
+            let (id, path) = (a.str(1)?, a.str(2)?);
+            let el = HudElement::image(path)
+                .at(a.opt_num(3)?.unwrap_or(0.0), a.opt_num(4)?.unwrap_or(0.0))
+                .sized(a.opt_num(5)?.unwrap_or(0.0), a.opt_num(6)?.unwrap_or(0.0))
+                .anchored(anchor(a, 7)?);
+            ctx.set_hud(id, el)?;
+            none()
+        }
+        "hud_remove" => {
+            ctx.remove_hud(&a.str(1)?);
+            none()
+        }
+        "hud_clear" => {
+            ctx.clear_hud();
+            none()
+        }
+        "say" => {
+            let text = a.str(1)?;
+            ctx.say(a.opt_str(2)?.unwrap_or_default(), text);
+            none()
+        }
+        "dialogue_active" => one(ctx.dialogue_active()),
+        "clear_dialogue" => {
+            ctx.clear_dialogue();
+            none()
+        }
+
         // Messages, events, state and flow.
         "send" => {
             let (to, message) = (a.entity(1)?, a.str(2)?);
@@ -489,6 +549,13 @@ pub const METHODS: &[&str] = &[
     "hovered",
     "active_view",
     "set_active_view",
+    "hud_text",
+    "hud_image",
+    "hud_remove",
+    "hud_clear",
+    "say",
+    "dialogue_active",
+    "clear_dialogue",
     "send",
     "show_message",
     "event",

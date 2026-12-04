@@ -74,6 +74,18 @@ dynamic bodies as `Behavior::on_collision`.
 | `camera_override() -> Option<Entity>` | The current override |
 | `show_message(text, seconds)` | Show a line of text on the HUD (also logged as a `message` event) |
 
+## HUD elements and dialogue
+
+See [HUD and dialogue](../guide/hud-and-dialogue.md). Types are in
+`copperframe_game::hud`.
+
+| Method | Effect |
+| --- | --- |
+| `set_hud(id, HudElement) -> Result<(), String>` | Place or replace element `id`: `HudElement::text("Score 3").at(-8.0, 8.0).anchored(Anchor::TopRight).sized(12.0, 0.0).colored([255, 204, 0, 255])`, or `HudElement::image("assets/ui/map.png")`. Fails for invalid elements or past 256 elements |
+| `hud_element(id)`, `remove_hud(id)`, `clear_hud()` | Read, remove one, remove all |
+| `say(speaker, text)` | Queue a dialogue line; logs `dialogue` when it appears and `dialogue_finished` after the last |
+| `dialogue_active() -> bool`, `clear_dialogue()` | Whether the box shows; close it |
+
 ## Mouse cursor and fixed views
 
 See [Mouse cursor and fixed views](../guide/mouse-and-views.md).

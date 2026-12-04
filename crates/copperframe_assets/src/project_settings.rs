@@ -361,3 +361,58 @@ mod tests {
         assert_eq!(file_slug("  "), "game");
     }
 }
+
+/// Game UI: the HUD and dialogue font and how fast dialogue types (since
+/// project version 7).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UiSettings {
+    /// Font of HUD text, prompts, messages and dialogue:
+    /// [`UiSettings::FONT_DEFAULT`] (the menus' font),
+    /// [`UiSettings::FONT_PIXEL`] (the engine's built-in pixel font), or a
+    /// project-relative `.ttf`/`.otf` file, which the menus use too.
+    pub font: String,
+    /// Characters per second dialogue types at; 0 shows each line at once.
+    pub dialogue_speed: f32,
+}
+
+impl Default for UiSettings {
+    fn default() -> Self {
+        Self {
+            font: Self::FONT_DEFAULT.into(),
+            dialogue_speed: 40.0,
+        }
+    }
+}
+
+impl UiSettings {
+    pub const FONT_DEFAULT: &str = "default";
+    pub const FONT_PIXEL: &str = "pixel";
+    pub const MAX_DIALOGUE_SPEED: f32 = 1000.0;
+
+    /// The font file, when `font` names one.
+    pub fn font_file(&self) -> Option<&str> {
+        let f = self.font.trim();
+        (f != Self::FONT_DEFAULT && f != Self::FONT_PIXEL && !f.is_empty()).then_some(f)
+    }
+
+    pub fn problem(&self) -> Option<String> {
+        if !(self.dialogue_speed.is_finite()
+            && (0.0..=Self::MAX_DIALOGUE_SPEED).contains(&self.dialogue_speed))
+        {
+            return Some(format!(
+                "ui.dialogue_speed must be between 0 and {} characters per second",
+                Self::MAX_DIALOGUE_SPEED
+            ));
+        }
+        if let Some(file) = self.font_file() {
+            let lower = file.to_ascii_lowercase();
+            if !(lower.ends_with(".ttf") || lower.ends_with(".otf")) {
+                return Some(format!(
+                    "ui.font `{file}` must be \"default\", \"pixel\" or a .ttf/.otf file"
+                ));
+            }
+        }
+        None
+    }
+}

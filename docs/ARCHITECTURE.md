@@ -637,7 +637,9 @@ device. Pausing pauses the effects track with a short fade.
 ### Player, settings and saves
 
 `copperframe_game::player` owns the window: title screen (New game / Continue /
-Settings / Quit), HUD (crosshair, interaction prompt, messages), pause
+Settings / Quit), HUD (crosshair, interaction prompt, messages, gameplay's
+`hud` elements on a 240-unit canvas over the game view, the dialogue box;
+text in the project's UI font or the built-in `pixel_font`), pause
 menu, settings (volumes, sensitivity, invert-Y, fullscreen, vsync, key
 rebinding, graphics style) and the finished screen.
 Settings (`psx_player_settings` v1) live in the OS config folder and saves

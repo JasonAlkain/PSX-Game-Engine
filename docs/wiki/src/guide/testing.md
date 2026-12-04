@@ -88,6 +88,8 @@ most about 2.8 hours of game time.
 | `sound_started` | `entity` | An audio source starts |
 | `animation_finished` | `entity`, `clip` | A non-looping clip reaches its end |
 | `message` | `text` | `ctx.show_message` |
+| `dialogue` | `speaker`, `text` | A dialogue line appears ([HUD and dialogue](hud-and-dialogue.md)) |
+| `dialogue_finished` | | The last dialogue line is closed |
 | `custom` | `name`, `detail` | Your code calls `ctx.log(GameEvent::Custom { … })` |
 | `finished` | `message` | `ctx.finish` |
 

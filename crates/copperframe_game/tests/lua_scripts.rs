@@ -471,6 +471,63 @@ fn scripts_free_the_cursor_and_pick_what_it_points_at() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+const HUD: &str = r##"
+return {
+  start = function(self, ctx)
+    ctx:hud_text("score", "Score 0", -8, 8, 12, "#ffcc00", "top_right")
+    ctx:hud_image("map", "assets/ui/map.png", 0, 0, 64, 0, "center")
+    ctx:hud_text("gone", "bye")
+    ctx:hud_remove("gone")
+    ctx:say("First", "Radio")
+    ctx:say("Second")
+    ctx:set_state("talking", ctx:dialogue_active())
+    local ok, err = pcall(function() ctx:hud_text("bad", "x", 0, 0, 8, "orange") end)
+    ctx:set_state("bad_colour", err)
+  end,
+}
+"##;
+
+#[test]
+fn scripts_place_hud_elements_and_queue_dialogue() {
+    use copperframe_game::hud::{Anchor, HudContent};
+    let root = project("hud", &[("hud.lua", HUD)]);
+    let mut sim = sim_with(
+        &root,
+        vec![entity("UI", vec![BehaviorComponent::new("lua.hud")])],
+    );
+    run(&mut sim, 2);
+    assert!(sim.take_diagnostics().is_empty());
+    let hud = sim.hud();
+    assert_eq!(hud.elements.len(), 2);
+    let score = &hud.elements["score"];
+    assert_eq!(
+        (score.x, score.y, score.anchor),
+        (-8.0, 8.0, Anchor::TopRight)
+    );
+    assert_eq!(
+        score.content,
+        HudContent::Text {
+            text: "Score 0".into(),
+            size: 12.0,
+            color: [255, 204, 0, 255]
+        }
+    );
+    assert!(matches!(
+        &hud.elements["map"].content,
+        HudContent::Image { path, width, height, .. }
+            if path == "assets/ui/map.png" && *width == 64.0 && *height == 0.0
+    ));
+    let d = hud.dialogue.as_ref().unwrap();
+    assert_eq!(
+        (d.speaker.as_str(), d.text.as_str(), d.more),
+        ("Radio", "First", true)
+    );
+    assert_eq!(sim.state()["talking"], true);
+    let err = sim.state()["bad_colour"].as_str().unwrap().to_owned();
+    assert!(err.contains("not a colour"), "{err}");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn every_ctx_method_is_documented() {
     let page = std::fs::read_to_string(

@@ -76,8 +76,8 @@ impl ProjectTemplate {
                 "A floor, a spinning cube and a first-person player. Press Play straight away."
             }
             Self::Seated => {
-                "A desk you sit at: click things with the mouse cursor and switch between \
-                 fixed views. No code needed."
+                "A desk you sit at: click things with the mouse cursor, switch between fixed \
+                 views and listen to a radio. No code needed."
             }
             Self::LeverRoom => {
                 "A copy of the example game: a room with a lever, a door, sounds and an \
@@ -231,6 +231,9 @@ pub fn create_project(options: &NewProject) -> Result<CreatedProject, String> {
             let starter = copperframe_scene::load_scene(&path).map_err(|e| e.to_string())?;
             copperframe_scene::save_scene(&seated_scene(&starter), &path)
                 .map_err(|e| e.to_string())?;
+            // The built-in pixel font suits the seated look.
+            project.file.ui.font = crate::project_settings::UiSettings::FONT_PIXEL.into();
+            project.save().map_err(|e| e.to_string())?;
         }
         ProjectTemplate::Empty => {
             let mut scene = Scene::new("Main");
@@ -342,9 +345,24 @@ fn seated_scene(starter: &Scene) -> Scene {
             .with("text_seconds", 5.0)
             .with("message", ""),
     ];
+    let mut radio = block(
+        "Radio",
+        Vec3::new(-0.5, 0.82, -1.0),
+        Vec3::new(0.3, 0.18, 0.14),
+    );
+    radio.behaviors = vec![
+        BehaviorComponent::new("psx.dialogue")
+            .with("prompt", "Listen to the radio")
+            .with("speaker", "Radio")
+            .with(
+                "lines",
+                "...is anyone there? This is the night shift.|If you can hear this, stay at \
+                 your desk and keep the terminal on.|Whatever you hear, do not go outside.",
+            ),
+    ];
     scene
         .entities
-        .extend([desk_view, screen_view, desk, terminal, back, note]);
+        .extend([desk_view, screen_view, desk, terminal, back, note, radio]);
     scene
 }
 
@@ -623,6 +641,8 @@ mod tests {
                         kinds.iter().filter(|k| **k == "psx.interactable").count(),
                         3
                     );
+                    assert!(kinds.contains(&"psx.dialogue"));
+                    assert_eq!(created.project.file.ui.font, "pixel");
                     assert!(!kinds.contains(&"psx.player"));
                     assert!(scene.problems().is_empty(), "{:?}", scene.problems());
                 }

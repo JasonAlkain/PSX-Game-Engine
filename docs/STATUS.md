@@ -1,6 +1,30 @@
 # Status
 
-Last updated: 2026-12-04 (free mouse cursor, fixed views and clickable things, Seated point-and-click template; Assets panel manages scripts, folders, data files and deletes; scripting language chosen in the New project form; C# gameplay scripting on .NET 10, one script API for Lua and C#; scripts in the editor: Problems panel, Scripting settings, New Lua script; Lua gameplay scripting; Play mode pause, resume and step; audio mixer and sound preview; project look shared by scenes; scene workflow: new/save as/rename/move/delete; hierarchy search, collapse and drag-and-drop; project settings panel; dockable editor panels, toolbar, snapping, asset browser; editor-only workflow: project hub, automatic asset import, Build menu; crash and bug reporting; renamed to Copperframe Engine; Milestone 6: hardening and platform evidence; all six milestones implemented, Windows 11 automated checks run on 2026-11-05, hand checks outstanding).
+Last updated: 2026-12-04 (HUD text and images, dialogue boxes, pixel font, Game UI settings; free mouse cursor, fixed views and clickable things, Seated point-and-click template; Assets panel manages scripts, folders, data files and deletes; scripting language chosen in the New project form; C# gameplay scripting on .NET 10, one script API for Lua and C#; scripts in the editor: Problems panel, Scripting settings, New Lua script; Lua gameplay scripting; Play mode pause, resume and step; audio mixer and sound preview; project look shared by scenes; scene workflow: new/save as/rename/move/delete; hierarchy search, collapse and drag-and-drop; project settings panel; dockable editor panels, toolbar, snapping, asset browser; editor-only workflow: project hub, automatic asset import, Build menu; crash and bug reporting; renamed to Copperframe Engine; Milestone 6: hardening and platform evidence; all six milestones implemented, Windows 11 automated checks run on 2026-11-05, hand checks outstanding).
+
+## HUD elements, dialogue and the pixel font (2026-12-04, v0.16.0)
+
+Gameplay can place text and images on the HUD (`Ctx::set_hud` with
+`copperframe_game::hud::HudElement`; `hud_text`, `hud_image`,
+`hud_remove`, `hud_clear` in Lua and C#). Positions use a canvas 240 units
+tall (as wide as the view's aspect) with nine anchors, so layouts match
+across window sizes and styles. Images are project PNG/JPEG files loaded
+by the game window on first use with nearest filtering.
+
+Dialogue: `say(speaker, text)` queues lines in a box at the bottom of the
+view that types them out (project `ui.dialogue_speed`, default 40
+characters per second); the interact action completes then advances;
+while it shows, nothing else is interactive and `psx.player` waits.
+Lines log `dialogue` events and the end `dialogue_finished`. New built-in
+`psx.dialogue` (prompt, speaker, `|`-separated lines, event, once).
+
+Fonts: `project.json` v7 `ui {font, dialogue_speed}`; `font` is
+`default`, `pixel` (the engine's own 5×7 bitmap font,
+`copperframe_game::pixel_font`, drawn as squares) or a project `.ttf`/
+`.otf` (also used by the menus). Project settings has a **Game UI** page.
+The Seated template uses the pixel font and adds a radio that talks.
+
+Verified by CI only. Not yet checked on Windows 11.
 
 ## Mouse cursor, fixed views and clickable things (2026-12-04, v0.15.0)
 
