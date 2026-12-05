@@ -137,41 +137,45 @@ pub fn show(ctx: &egui::Context, session: &mut EditorSession, state: &mut UiStat
 
             ui.separator();
             let step = prefs.snap_translate;
-            let selected = session.selection;
             if ui
                 .add_enabled(
-                    selected.is_some(),
+                    session.selection().is_some(),
                     egui::Button::new(format!("Snap selection to the {step} m grid")),
                 )
                 .on_disabled_hover_text("Select something first")
                 .clicked()
-                && let Some(id) = selected
             {
-                snap_selection(session, id, step);
+                snap_selection(session, step);
             }
         });
     state.snap_settings_open = open;
 }
 
-/// Moves `id` to the nearest grid point in world space, as one undo step.
-pub fn snap_selection(session: &mut EditorSession, id: copperframe_core::EntityId, step: f32) {
+/// Moves every selected entity to the nearest grid point in world space,
+/// as one undo step.
+pub fn snap_selection(session: &mut EditorSession, step: f32) {
     let world = session.scene.world_matrices();
-    let Some(m) = world.get(&id) else {
-        return;
-    };
-    let parent = session
-        .scene
-        .get(id)
-        .and_then(|e| e.parent)
-        .and_then(|p| world.get(&p).copied())
-        .unwrap_or(Mat4::IDENTITY);
-    let target = snap_point(m.w_axis.truncate(), step);
-    let local = parent.inverse().transform_point3(target);
-    session.execute(Command::SetTransform {
-        id,
-        translation: Some(local),
-        rotation: None,
-        rotation_euler_deg: None,
-        scale: None,
-    });
+    let commands: Vec<Command> = session
+        .selected_roots()
+        .into_iter()
+        .filter_map(|id| {
+            let m = world.get(&id)?;
+            let parent = session
+                .scene
+                .get(id)
+                .and_then(|e| e.parent)
+                .and_then(|p| world.get(&p).copied())
+                .unwrap_or(Mat4::IDENTITY);
+            let target = snap_point(m.w_axis.truncate(), step);
+            let local = parent.inverse().transform_point3(target);
+            Some(Command::SetTransform {
+                id,
+                translation: Some(local),
+                rotation: None,
+                rotation_euler_deg: None,
+                scale: None,
+            })
+        })
+        .collect();
+    session.execute_group(&commands, None);
 }

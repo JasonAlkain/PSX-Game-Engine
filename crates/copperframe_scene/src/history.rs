@@ -80,6 +80,36 @@ impl History {
         merge_key: Option<&str>,
     ) -> Result<Change, CommandError> {
         let change = apply(scene, command)?;
+        self.record(change, describe(command), merge_key)
+    }
+
+    /// Applies `commands` in order as ONE undo step (an edit of several
+    /// selected entities). If any command fails, the scene is left as it
+    /// was and nothing is recorded. Consecutive groups with the same
+    /// `merge_key` merge like [`History::execute_merging`].
+    pub fn execute_group(
+        &mut self,
+        scene: &mut Scene,
+        commands: &[Command],
+        merge_key: Option<&str>,
+    ) -> Result<Change, CommandError> {
+        if let [command] = commands {
+            return self.execute_merging(scene, command, merge_key);
+        }
+        let change = apply_group(scene, commands)?;
+        let label = match commands.first() {
+            Some(first) => format!("{} ({} edits)", describe(first), commands.len()),
+            None => "nothing".to_owned(),
+        };
+        self.record(change, label, merge_key)
+    }
+
+    fn record(
+        &mut self,
+        change: Change,
+        label: String,
+        merge_key: Option<&str>,
+    ) -> Result<Change, CommandError> {
         if change.is_empty() {
             return Ok(change);
         }
@@ -95,7 +125,7 @@ impl History {
         let serial = self.next_serial;
         self.next_serial += 1;
         self.undo.push(Entry {
-            label: describe(command),
+            label,
             change: change.clone(),
             merge_key: merge_key.map(str::to_owned),
             serial,
@@ -159,6 +189,53 @@ impl History {
     pub fn clear(&mut self) {
         *self = Self::new(self.limit);
     }
+}
+
+/// Applies `commands` in order and returns one change that restores the
+/// state before all of them. The before and after states are taken from
+/// the whole scene at the start and the end, so list positions stay exact
+/// even when several entities are deleted or moved.
+pub fn apply_group(scene: &mut Scene, commands: &[Command]) -> Result<Change, CommandError> {
+    let start = scene.clone();
+    let mut ids: Vec<copperframe_core::EntityId> = Vec::new();
+    let mut created = Vec::new();
+    let mut settings = None;
+    for command in commands {
+        match apply(scene, command) {
+            Ok(change) => {
+                for c in &change.entities {
+                    if !ids.contains(&c.id) {
+                        ids.push(c.id);
+                    }
+                }
+                created.extend(change.created);
+                if let Some(s) = change.settings {
+                    let (before, after) = *s;
+                    settings = Some(match settings {
+                        Some((first, _)) => (first, after),
+                        None => (before, after),
+                    });
+                }
+            }
+            Err(e) => {
+                *scene = start;
+                return Err(e);
+            }
+        }
+    }
+    let snapshot = |scene: &Scene, id| scene.index_of(id).map(|i| (i, scene.entities[i].clone()));
+    Ok(Change {
+        entities: ids
+            .into_iter()
+            .map(|id| crate::command::EntityChange {
+                id,
+                before: snapshot(&start, id),
+                after: snapshot(scene, id),
+            })
+            .collect(),
+        settings: settings.map(Box::new),
+        created,
+    })
 }
 
 fn describe(command: &Command) -> String {
@@ -329,5 +406,62 @@ mod tests {
             h.is_dirty(),
             "the saved (empty) state is no longer reachable"
         );
+    }
+
+    #[test]
+    fn a_group_is_one_exact_step_even_with_several_deletes() {
+        let mut scene = Scene::new("t");
+        let mut h = History::default();
+        let cmds: Vec<Command> = (0..6).map(|i| create(&format!("e{i}"), None)).collect();
+        for c in &cmds {
+            h.execute(&mut scene, c).unwrap();
+        }
+        // e1 gets a child so a delete also removes a descendant.
+        let child = create("child", Some(id_of(&cmds[1])));
+        h.execute(&mut scene, &child).unwrap();
+        let start = scene.clone();
+        let group = vec![
+            Command::DeleteEntity {
+                id: id_of(&cmds[1]),
+            },
+            Command::DeleteEntity {
+                id: id_of(&cmds[4]),
+            },
+            move_to(id_of(&cmds[2]), 2.0),
+            Command::DeleteEntity {
+                id: id_of(&cmds[0]),
+            },
+        ];
+        h.execute_group(&mut scene, &group, None).unwrap();
+        let end = scene.clone();
+        assert_eq!(scene.entities.len(), 3);
+        h.undo(&mut scene).unwrap();
+        assert_eq!(scene, start);
+        h.redo(&mut scene).unwrap();
+        assert_eq!(scene, end);
+
+        // A failing command leaves the scene untouched and records nothing.
+        let label = h.undo_label().map(str::to_owned);
+        let bad = vec![
+            move_to(id_of(&cmds[3]), 9.0),
+            Command::DeleteEntity {
+                id: id_of(&cmds[4]),
+            },
+        ];
+        assert!(h.execute_group(&mut scene, &bad, None).is_err());
+        assert_eq!(scene, end);
+        assert_eq!(h.undo_label().map(str::to_owned), label);
+
+        // A dragged group merges into one step.
+        for x in 0..4 {
+            let drag = vec![
+                move_to(id_of(&cmds[2]), x as f32),
+                move_to(id_of(&cmds[3]), x as f32),
+            ];
+            h.execute_group(&mut scene, &drag, Some("drag")).unwrap();
+        }
+        h.end_merge();
+        h.undo(&mut scene).unwrap();
+        assert_eq!(scene, end);
     }
 }

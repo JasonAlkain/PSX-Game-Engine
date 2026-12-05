@@ -1,6 +1,21 @@
 # Status
 
-Last updated: 2026-12-04 (game view fills the window at any size; HUD text and images, dialogue boxes, pixel font, Game UI settings; free mouse cursor, fixed views and clickable things, Seated point-and-click template; Assets panel manages scripts, folders, data files and deletes; scripting language chosen in the New project form; C# gameplay scripting on .NET 10, one script API for Lua and C#; scripts in the editor: Problems panel, Scripting settings, New Lua script; Lua gameplay scripting; Play mode pause, resume and step; audio mixer and sound preview; project look shared by scenes; scene workflow: new/save as/rename/move/delete; hierarchy search, collapse and drag-and-drop; project settings panel; dockable editor panels, toolbar, snapping, asset browser; editor-only workflow: project hub, automatic asset import, Build menu; crash and bug reporting; renamed to Copperframe Engine; Milestone 6: hardening and platform evidence; all six milestones implemented, Windows 11 automated checks run on 2026-11-05, hand checks outstanding).
+Last updated: 2026-12-05 (multi-selection in the editor: Ctrl-click, Shift-click ranges, box select, group gizmo/duplicate/delete/inspector; game view fills the window at any size; HUD text and images, dialogue boxes, pixel font, Game UI settings; free mouse cursor, fixed views and clickable things, Seated point-and-click template; Assets panel manages scripts, folders, data files and deletes; scripting language chosen in the New project form; C# gameplay scripting on .NET 10, one script API for Lua and C#; scripts in the editor: Problems panel, Scripting settings, New Lua script; Lua gameplay scripting; Play mode pause, resume and step; audio mixer and sound preview; project look shared by scenes; scene workflow: new/save as/rename/move/delete; hierarchy search, collapse and drag-and-drop; project settings panel; dockable editor panels, toolbar, snapping, asset browser; editor-only workflow: project hub, automatic asset import, Build menu; crash and bug reporting; renamed to Copperframe Engine; Milestone 6: hardening and platform evidence; all six milestones implemented, Windows 11 automated checks run on 2026-11-05, hand checks outstanding).
+
+## Select several entities (2026-12-05, v0.18.0)
+
+The editor can select more than one entity. In the hierarchy, `Ctrl`+click
+toggles a row, `Shift`+click selects the rows between the last click and
+this one (`Ctrl+Shift` adds the range) and `Shift+↑/↓` grows the range. In
+the viewport, `Ctrl`+click toggles, `Shift`+click adds, and dragging off the
+gizmo draws a box that selects every model whose bounding-box centre is
+inside it. `Ctrl+A` selects everything. The gizmo sits on the active (last
+clicked) entity and the rest follow: the same move, each turning or
+scaling about its own pivot. Duplicate, Delete, Snap selection to the grid,
+hierarchy drag and drop and the inspector's transform fields act on the
+whole selection, each as one undo step (`History::execute_group`), with a
+selected child going along with its selected parent. Components are still
+edited one entity at a time. Not checked on Windows 11 yet.
 
 ## Fill the window at any size (2026-12-04, v0.17.0)
 
@@ -771,8 +786,9 @@ Debug images from the tests are written to `target/tmp/*.ppm`.
 - The sandbox comparison scene is still hard-coded Rust data; the editor and
   example project use scene files. Sprites/billboards are not implemented.
 - Editor gizmos translate only; rotation and scale are edited numerically in
-  the inspector. Multi-selection, copy/paste between scenes, and
-  drag-and-drop reparenting in the hierarchy are not implemented.
+  the inspector. Copy/paste between scenes and drag-and-drop reparenting
+  in the hierarchy are not implemented. (Later: gizmos rotate and scale,
+  the hierarchy reparents by drag and drop, multi-selection in v0.18.0.)
 - Asset hot-reload is manual (Assets tab: Reimport / Rescan assets folder); file watching is
   not implemented. Moving an asset outside the editor requires moving its
   `.meta.json` with it.

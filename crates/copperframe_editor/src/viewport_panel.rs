@@ -54,6 +54,17 @@ pub enum GizmoDrag {
     },
 }
 
+/// A selected entity that follows the gizmo, as it was when the drag
+/// started.
+#[derive(Debug, Clone, Copy)]
+pub struct GroupStart {
+    pub entity: EntityId,
+    /// World matrix at the start.
+    pub world: Mat4,
+    /// Local scale at the start.
+    pub scale: Vec3,
+}
+
 /// A grabbable part of the active tool's gizmo.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Handle {
@@ -143,25 +154,24 @@ pub fn show(
         );
     }
 
-    // Selection outline.
-    let selected = session
-        .selection
-        .and_then(|id| world.get(&id).map(|&m| (id, m)));
-    if let Some((id, m)) = selected
-        && let Some((lo, hi)) = resources.local_bounds(&session.scene, id)
-    {
-        draw_box(
-            &painter,
-            &geometry,
-            view_proj,
-            m,
-            lo,
-            hi,
-            theme::SELECTION,
-            1.5,
-            ppp,
-        );
+    // Selection outlines: the active entity brighter than the rest.
+    let active = session.selection();
+    for id in session.selected() {
+        if let Some(&m) = world.get(&id)
+            && let Some((lo, hi)) = resources.local_bounds(&session.scene, id)
+        {
+            let (color, width) = if Some(id) == active {
+                (theme::SELECTION, 1.5)
+            } else {
+                (theme::SELECTION.gamma_multiply(0.6), 1.0)
+            };
+            draw_box(&painter, &geometry, view_proj, m, lo, hi, color, width, ppp);
+        }
     }
+    // The gizmo sits on the active entity (or its selected ancestor).
+    let selected = session
+        .gizmo_entity()
+        .and_then(|id| world.get(&id).map(|&m| (id, m)));
 
     let tool = state.prefs.tool;
     let gizmo = selected
@@ -198,25 +208,74 @@ pub fn show(
     // Start a drag. Hit-test where the button went down, not where the
     // pointer is once the drag threshold is passed.
     let press = ui.input(|i| i.pointer.press_origin());
-    if response.drag_started_by(egui::PointerButton::Primary)
-        && let Some((id, m)) = selected
-    {
-        let anchor = if vertex_mode {
-            selected_vertices(press)
-        } else {
-            None
-        };
-        state.drag = match (anchor, gizmo.as_ref(), press.and_then(handle_at)) {
-            (Some(anchor), _, _) => Some(GizmoDrag::Vertex {
-                entity: id,
-                anchor,
-                start_world: m.w_axis.truncate(),
-            }),
-            (None, Some(g), Some(handle)) => {
-                g.start_drag(tool, id, handle, m, session, &geometry, view_proj)
-            }
-            _ => None,
-        };
+    if response.drag_started_by(egui::PointerButton::Primary) {
+        if let Some((id, m)) = selected {
+            let anchor = if vertex_mode {
+                selected_vertices(press)
+            } else {
+                None
+            };
+            state.drag = match (anchor, gizmo.as_ref(), press.and_then(handle_at)) {
+                (Some(anchor), _, _) => Some(GizmoDrag::Vertex {
+                    entity: id,
+                    anchor,
+                    start_world: m.w_axis.truncate(),
+                }),
+                (None, Some(g), Some(handle)) => {
+                    g.start_drag(tool, id, handle, m, session, &geometry, view_proj)
+                }
+                _ => None,
+            };
+            // Every other selected entity follows (children of a selected
+            // parent already do).
+            state.drag_group = if state.drag.is_some() {
+                session
+                    .selected_roots()
+                    .into_iter()
+                    .filter(|e| *e != id)
+                    .filter_map(|e| {
+                        Some(GroupStart {
+                            entity: e,
+                            world: *world.get(&e)?,
+                            scale: session.scene.get(e)?.transform.scale,
+                        })
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        }
+        // Not on a handle: drag a box to select.
+        if state.drag.is_none() && !state.camera_active {
+            state.marquee = press;
+        }
+    }
+
+    // Box selection.
+    if let Some(start) = state.marquee {
+        let end = response
+            .interact_pointer_pos()
+            .or_else(|| ui.input(|i| i.pointer.latest_pos()))
+            .unwrap_or(start);
+        let r = egui::Rect::from_two_pos(start, end);
+        painter.rect_filled(r, 0.0, theme::SELECTION.gamma_multiply(0.08));
+        painter.rect_stroke(
+            r,
+            0.0,
+            Stroke::new(1.0, theme::SELECTION.gamma_multiply(0.8)),
+            egui::StrokeKind::Inside,
+        );
+        if response.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
+            state.marquee = None;
+            let px = egui::Rect::from_min_max(
+                Pos2::new(r.min.x * ppp, r.min.y * ppp),
+                Pos2::new(r.max.x * ppp, r.max.y * ppp),
+            );
+            let hits = box_select(session, resources, &geometry, view_proj, &world, px);
+            // Shift or Ctrl add to the selection; otherwise it is replaced.
+            let keep = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+            session.select_many(&hits, keep);
+        }
     }
 
     // Draw after a drag may have started so the active handle is highlighted.
@@ -247,16 +306,26 @@ pub fn show(
         }
         if response.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
             state.drag = None;
+            state.drag_group.clear();
             session.end_merge();
         }
     } else if response.clicked_by(egui::PointerButton::Primary)
         && let Some(p) = response.interact_pointer_pos()
     {
         // Picking: window pixels -> ray -> nearest mesh triangle.
-        session.selection = geometry
+        let hit = geometry
             .ray(view_proj, to_px(p))
             .and_then(|(o, d)| resources.pick(&session.scene, &world, o, d))
             .map(|(id, _)| id);
+        // Ctrl toggles what was clicked, Shift adds it; a modified click on
+        // empty space keeps the selection.
+        let m = ui.input(|i| i.modifiers);
+        match hit {
+            Some(id) if m.command => session.toggle_selected(id),
+            Some(id) if m.shift => session.select_many(&[id], true),
+            _ if m.command || m.shift => {}
+            hit => session.select_only(hit),
+        }
     }
 
     // A model dragged in from the Assets panel.
@@ -284,6 +353,31 @@ pub fn show(
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
     }
     Some(rect)
+}
+
+/// The entities a box selection catches: those with something to see whose
+/// bounding box centre is inside `rect` (window pixels) and in front of the
+/// camera.
+fn box_select(
+    session: &EditorSession,
+    resources: &SceneResources,
+    geometry: &ViewportGeometry,
+    view_proj: Mat4,
+    world: &HashMap<EntityId, Mat4>,
+    rect: egui::Rect,
+) -> Vec<EntityId> {
+    session
+        .scene
+        .entities
+        .iter()
+        .filter_map(|e| {
+            let m = *world.get(&e.id)?;
+            let (lo, hi) = resources.local_bounds(&session.scene, e.id)?;
+            let (lo, hi) = world_bounds(m, lo, hi);
+            let p = geometry.project(view_proj, (lo + hi) * 0.5)?;
+            rect.contains(Pos2::new(p.x, p.y)).then_some(e.id)
+        })
+        .collect()
 }
 
 /// Where a dropped model lands: on what is under the pointer, else on the
@@ -343,16 +437,30 @@ pub fn frame_selection(
     resources: &SceneResources,
     camera: &mut EditorCamera,
 ) {
-    let Some(id) = session.selection else { return };
     let world = session.scene.world_matrices();
-    let Some(&m) = world.get(&id) else { return };
-    let (center, radius) = match resources.local_bounds(&session.scene, id) {
-        Some((lo, hi)) => {
-            let (lo, hi) = world_bounds(m, lo, hi);
-            ((lo + hi) * 0.5, (hi - lo).length() * 0.5)
-        }
-        None => (m.w_axis.truncate(), 1.0),
+    // The box around everything selected.
+    let mut bounds: Option<(Vec3, Vec3)> = None;
+    let mut grow = |lo: Vec3, hi: Vec3| {
+        bounds = Some(match bounds {
+            Some((a, b)) => (a.min(lo), b.max(hi)),
+            None => (lo, hi),
+        });
     };
+    for id in session.selected() {
+        let Some(&m) = world.get(&id) else { continue };
+        match resources.local_bounds(&session.scene, id) {
+            Some((lo, hi)) => {
+                let (lo, hi) = world_bounds(m, lo, hi);
+                grow(lo, hi);
+            }
+            None => {
+                let p = m.w_axis.truncate();
+                grow(p - Vec3::splat(0.5), p + Vec3::splat(0.5));
+            }
+        }
+    }
+    let Some((lo, hi)) = bounds else { return };
+    let (center, radius) = ((lo + hi) * 0.5, (hi - lo).length() * 0.5);
     let distance = radius.max(0.25) / (camera.camera.fov_y * 0.5).tan().max(0.1) * 1.2;
     camera.camera.position = center - camera.camera.forward() * distance;
 }
@@ -370,12 +478,18 @@ fn vertices_of(resources: &SceneResources, scene: &Scene, id: EntityId, m: Mat4)
         .collect()
 }
 
-/// Entities a dragged `id` can snap to: all but itself and its children.
-fn snap_targets<'a>(scene: &'a Scene, id: EntityId) -> impl Iterator<Item = EntityId> + 'a {
+/// Entities a dragged `id` can snap to: all but itself, the rest of the
+/// selection (which moves with it) and their children.
+fn snap_targets(session: &EditorSession, id: EntityId) -> impl Iterator<Item = EntityId> + '_ {
+    let scene = &session.scene;
+    let mut moving = session.selected();
+    moving.push(id);
     scene
         .entities
         .iter()
-        .filter(move |e| e.mesh.is_some() && !scene.is_ancestor_or_self(id, e.id))
+        .filter(move |e| {
+            e.mesh.is_some() && !moving.iter().any(|&m| scene.is_ancestor_or_self(m, e.id))
+        })
         .map(|e| e.id)
 }
 
@@ -390,24 +504,42 @@ fn accumulate(drag: GizmoDrag, delta: Vec2) -> GizmoDrag {
     drag
 }
 
-fn set_world_translation(
-    session: &mut EditorSession,
+/// Moves `entity` to the world position `target`.
+fn translation_command(
+    session: &EditorSession,
     world: &HashMap<EntityId, Mat4>,
     entity: EntityId,
     target: Vec3,
-) {
+) -> Command {
     let parent = parent_world(session, world, entity);
     let local = parent.inverse().transform_point3(target);
-    session.execute_merging(
-        Command::SetTransform {
-            id: entity,
-            translation: Some(local),
-            rotation: None,
-            rotation_euler_deg: None,
-            scale: None,
-        },
-        Some(&format!("gizmo:{entity}")),
+    Command::SetTransform {
+        id: entity,
+        translation: Some(local),
+        rotation: None,
+        rotation_euler_deg: None,
+        scale: None,
+    }
+}
+
+/// Moves the gizmo's entity to `target` and every other selected entity
+/// by the same amount, as one undo step.
+fn move_group(
+    session: &mut EditorSession,
+    world: &HashMap<EntityId, Mat4>,
+    group: &[GroupStart],
+    entity: EntityId,
+    start: Vec3,
+    target: Vec3,
+) {
+    let delta = target - start;
+    let mut commands = vec![translation_command(session, world, entity, target)];
+    commands.extend(
+        group.iter().map(|g| {
+            translation_command(session, world, g.entity, g.world.w_axis.truncate() + delta)
+        }),
     );
+    session.execute_group(&commands, Some(&format!("gizmo:{entity}")));
 }
 
 fn parent_world(
@@ -438,6 +570,7 @@ fn apply_drag(
     ppp: f32,
 ) {
     let prefs = state.prefs;
+    let group = &state.drag_group;
     match drag {
         GizmoDrag::Move {
             entity,
@@ -471,7 +604,7 @@ fn apply_drag(
                 let current = m.w_axis.truncate();
                 let free = start_world + axis * dist;
                 let shift = free[i] - current[i];
-                let others: Vec<(Mat4, Vec3, Vec3)> = snap_targets(&session.scene, entity)
+                let others: Vec<(Mat4, Vec3, Vec3)> = snap_targets(session, entity)
                     .filter_map(|id| {
                         let (l, h) = resources.local_bounds(&session.scene, id)?;
                         Some((*world.get(&id)?, l, h))
@@ -500,7 +633,7 @@ fn apply_drag(
                     );
                 }
             }
-            set_world_translation(session, world, entity, target);
+            move_group(session, world, group, entity, start_world, target);
         }
         GizmoDrag::Rotate {
             entity,
@@ -513,19 +646,25 @@ fn apply_drag(
             if grid {
                 degrees = snap(degrees, prefs.snap_rotate);
             }
-            let (_, parent, _) =
-                parent_world(session, world, entity).to_scale_rotation_translation();
-            let turned = Quat::from_axis_angle(axis, degrees.to_radians()) * start_rotation;
-            session.execute_merging(
+            // Each selected entity turns about its own pivot.
+            let turn = Quat::from_axis_angle(axis, degrees.to_radians());
+            let rotate = |id: EntityId, start: Quat| {
+                let (_, parent, _) =
+                    parent_world(session, world, id).to_scale_rotation_translation();
                 Command::SetTransform {
-                    id: entity,
+                    id,
                     translation: None,
-                    rotation: Some((parent.inverse() * turned).normalize()),
+                    rotation: Some((parent.inverse() * (turn * start)).normalize()),
                     rotation_euler_deg: None,
                     scale: None,
-                },
-                Some(&format!("gizmo:{entity}")),
-            );
+                }
+            };
+            let mut commands = vec![rotate(entity, start_rotation)];
+            commands.extend(group.iter().map(|g| {
+                let (_, r, _) = g.world.to_scale_rotation_translation();
+                rotate(g.entity, r)
+            }));
+            session.execute_group(&commands, Some(&format!("gizmo:{entity}")));
         }
         GizmoDrag::Scale {
             entity,
@@ -547,21 +686,25 @@ fn apply_drag(
                     v
                 }
             };
-            let mut scale = start_scale;
-            match axis {
-                Some(i) => scale[i] = scaled(scale[i]),
-                None => scale = scale.map(scaled),
-            }
-            session.execute_merging(
+            // Every selected entity scales by the same factor on the same
+            // local axis.
+            let scale_of = |id: EntityId, start: Vec3| {
+                let mut scale = start;
+                match axis {
+                    Some(i) => scale[i] = scaled(scale[i]),
+                    None => scale = scale.map(scaled),
+                }
                 Command::SetTransform {
-                    id: entity,
+                    id,
                     translation: None,
                     rotation: None,
                     rotation_euler_deg: None,
                     scale: Some(scale),
-                },
-                Some(&format!("gizmo:{entity}")),
-            );
+                }
+            };
+            let mut commands = vec![scale_of(entity, start_scale)];
+            commands.extend(group.iter().map(|g| scale_of(g.entity, g.scale)));
+            session.execute_group(&commands, Some(&format!("gizmo:{entity}")));
         }
         GizmoDrag::Vertex {
             entity,
@@ -569,7 +712,7 @@ fn apply_drag(
             start_world,
         } => {
             let Some(cursor) = pointer else { return };
-            let targets: Vec<Vec3> = snap_targets(&session.scene, entity)
+            let targets: Vec<Vec3> = snap_targets(session, entity)
                 .filter_map(|id| Some(vertices_of(resources, &session.scene, id, *world.get(&id)?)))
                 .flatten()
                 .collect();
@@ -590,7 +733,14 @@ fn apply_drag(
                 }),
             };
             if let Some(delta) = delta {
-                set_world_translation(session, world, entity, start_world + delta);
+                move_group(
+                    session,
+                    world,
+                    group,
+                    entity,
+                    start_world,
+                    start_world + delta,
+                );
             }
         }
     }
@@ -901,11 +1051,7 @@ fn draw_colliders(
         let bounds = (c.shape == copperframe_scene::ColliderShape::Mesh)
             .then(|| resources.local_bounds(&session.scene, e.id))
             .flatten();
-        let width = if session.selection == Some(e.id) {
-            1.5
-        } else {
-            1.0
-        };
+        let width = if session.is_selected(e.id) { 1.5 } else { 1.0 };
         let stroke = Stroke::new(
             width,
             gameplay::collider_color(c, e.body_kind()).gamma_multiply(0.8),

@@ -38,7 +38,9 @@ together with what has and has not been verified on each platform.
 ## Editor
 
 - Move, rotate and scale gizmos are available, with grid, vertex and model
-  snapping. Multi-selection and cross-scene copy/paste are not available.
+  snapping. Several entities can be selected and moved, rotated, scaled,
+  duplicated or deleted together, but components are edited one entity at
+  a time. Cross-scene copy/paste is not available.
 - The hierarchy supports search, collapsing, reorder and drag-and-drop
   reparenting. A rigidbody must remain at the scene root.
 - The editor watches assets and scripts for changes and reimports/reloads

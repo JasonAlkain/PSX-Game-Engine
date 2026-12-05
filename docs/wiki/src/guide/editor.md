@@ -64,13 +64,16 @@ engine's data folder; deleting it restores the defaults.
 | Type in **Search by name…** | Shows only entities whose name contains the text (upper and lower case are the same). Their parents stay visible, dimmed, so you can see where each match sits. **×** or `Esc` clears the search |
 | Click the arrow beside a parent | Collapses or expands its children. The editor remembers this for each entity until it closes |
 | Click a row | Selects the entity. Selecting in the viewport opens the parents and scrolls the hierarchy to it |
-| Drag a row onto the top or bottom edge of another row | Moves the entity before or after it, under the same parent |
+| `Ctrl`+click a row | Adds the entity to the selection, or takes it out if it is already selected |
+| `Shift`+click a row | Selects every row between the last row you clicked and this one. `Ctrl+Shift`+click adds that range to what is already selected |
+| Drag a row onto the top or bottom edge of another row | Moves the entity before or after it, under the same parent. Dragging a selected row moves every selected entity, keeping their order |
 | Drag a row onto the middle of another row | Makes it a child of that entity (last among its children) |
 | Drag a row into the empty space below the list | Moves it to the end of the scene root |
 | Double-click a row, or `F2` | Renames in place. `Enter` or clicking away keeps the name, `Esc` cancels |
-| Right-click a row | Rename, Duplicate, Delete, Create child, Move to scene root, Expand all, Collapse all |
+| Right-click a row | Rename, Duplicate, Delete, Create child, Move to scene root, Expand all, Collapse all. Right-clicking a selected row keeps the selection, so Duplicate, Delete and Move to scene root act on all of it |
 | Right-click empty space | Create an empty entity or a primitive |
 | `↑` `↓` with the pointer over the panel | Select the row above or below |
+| `Shift+↑` `Shift+↓` | Grow or shrink the selected range |
 | `←` `→` | Collapse or expand the selected entity (`←` on a closed or childless row selects its parent) |
 
 While you drag, a copper line or outline shows where the entity will go.
@@ -102,6 +105,9 @@ step, and the order you see is the order saved in the scene file.
 | Input | Action |
 | --- | --- |
 | Left click | Select the entity under the cursor; click empty space to clear |
+| `Ctrl`+click | Add the entity under the cursor to the selection, or take it out |
+| `Shift`+click | Add the entity under the cursor to the selection |
+| Drag on empty space (or anywhere off the gizmo) | Draws a box and selects every model whose centre is inside it. Hold `Shift` or `Ctrl` when you let go to add to the selection instead of replacing it |
 | Drag a gizmo arrow (Move) | Move the selection along X (red), Y (green) or Z (blue) |
 | Drag a ring (Rotate) | Turn the selection around that axis |
 | Drag a square (Scale) | Scale along the selection's own axis; drag the centre square to scale evenly |
@@ -110,6 +116,21 @@ step, and the order you see is the order saved in the scene file.
 | Drag a model from Assets | Places it on what is under the pointer, or on the ground |
 
 A drag is one undo step.
+
+### Working with several entities
+
+When several entities are selected, all of them are outlined and the
+brightest outline marks the *active* one: the last one you clicked. The
+gizmo sits on the active entity and every selected entity follows it:
+
+- **Move** moves them all by the same distance.
+- **Rotate** turns each one around its own pivot by the same angle.
+- **Scale** scales each one by the same factor on the same local axis.
+
+A selected child goes along with its selected parent rather than moving
+twice. Duplicate (`Ctrl+D`), Delete, **Snap selection to the grid** and the
+hierarchy's drag and drop work on the whole selection too. Each of these is
+one undo step, however many entities it changes.
 
 ### Snapping
 
@@ -139,6 +160,7 @@ settings is unrelated: it is the PS1 wobble effect (see
 | `Ctrl+N` | New scene |
 | `Ctrl+Z` | Undo |
 | `Ctrl+Y` or `Ctrl+Shift+Z` | Redo |
+| `Ctrl+A` | Select every entity in the scene |
 | `Ctrl+D` | Duplicate the selection (with its children) |
 | `Delete` | Delete the selection (with its children) |
 | `F5` | Play / Stop |
@@ -201,6 +223,15 @@ component** button.
   is in the world unless you untick *keep world position*.
 - **Transform**: position (metres), rotation (Euler degrees, applied as
   yaw Y, then pitch X, then roll Z) and scale.
+
+With several entities selected, the inspector shows how many, a
+**Transform** that edits all of them, **Duplicate** and **Delete**
+buttons, and the list of what is selected (click a name to select only
+that one). The transform fields show the active entity's values; an axis
+marked `~` (for example `x~`) differs between the selected entities.
+Changing a field sets just that axis on every selected entity and leaves
+their other values alone. Name, parent and components are edited one
+entity at a time.
 
 ### Component cards
 

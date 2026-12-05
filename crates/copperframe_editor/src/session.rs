@@ -29,6 +29,68 @@ pub struct LogLine {
     pub text: String,
 }
 
+/// A part of the local transform, for editing one axis of several
+/// entities at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransformPart {
+    Position,
+    /// Euler angles in degrees.
+    Rotation,
+    Scale,
+}
+
+impl TransformPart {
+    /// The part's three values on `t` (rotation as Euler degrees).
+    pub fn values(self, t: &Transform) -> [f32; 3] {
+        match self {
+            TransformPart::Position => t.translation.to_array(),
+            TransformPart::Rotation => copperframe_scene::quat_to_euler_deg(t.rotation).to_array(),
+            TransformPart::Scale => t.scale.to_array(),
+        }
+    }
+}
+
+/// Commands that set `axis` of `part` to `value` on each of `ids`, leaving
+/// their other values alone (the inspector with several selected).
+pub fn set_axis_commands(
+    scene: &Scene,
+    ids: &[EntityId],
+    part: TransformPart,
+    axis: usize,
+    value: f32,
+) -> Vec<Command> {
+    ids.iter()
+        .filter_map(|&id| {
+            let t = scene.get(id)?.transform;
+            let mut v = part.values(&t);
+            v[axis] = value;
+            let v = Vec3::from(v);
+            let mut cmd = (None, None, None);
+            match part {
+                TransformPart::Position => cmd.0 = Some(v),
+                TransformPart::Rotation => cmd.1 = Some(v),
+                TransformPart::Scale => {
+                    // Zero scale is rejected by validation; clamp.
+                    cmd.2 = Some(v.map(|x| {
+                        if x.abs() < copperframe_scene::transform::MIN_SCALE {
+                            copperframe_scene::transform::MIN_SCALE.copysign(x)
+                        } else {
+                            x
+                        }
+                    }))
+                }
+            }
+            Some(Command::SetTransform {
+                id,
+                translation: cmd.0,
+                rotation: None,
+                rotation_euler_deg: cmd.1,
+                scale: cmd.2,
+            })
+        })
+        .collect()
+}
+
 /// What [`EditorSession::save`] did.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SaveOutcome {
@@ -48,7 +110,14 @@ pub struct EditorSession {
     pub scene: Scene,
     pub scene_path: PathBuf,
     pub history: History,
-    pub selection: Option<EntityId>,
+    /// The active entity: the gizmo's pivot and the one the inspector
+    /// shows in full (see [`EditorSession::selection`]).
+    active: Option<EntityId>,
+    /// Every selected entity, the active one included (empty when
+    /// `active` is `None`).
+    multi: Vec<EntityId>,
+    /// Where a Shift-click range starts (the last plain or Ctrl click).
+    anchor: Option<EntityId>,
     pub log: Vec<LogLine>,
     /// Recently opened scenes, relative to the project, newest first
     /// (kept in `.psx/recent_scenes.json`).
@@ -185,7 +254,9 @@ impl EditorSession {
             scene,
             scene_path,
             history: History::default(),
-            selection: None,
+            active: None,
+            multi: Vec::new(),
+            anchor: None,
             log: Vec::new(),
             recent_scenes: Vec::new(),
             _lock: lock,
@@ -293,11 +364,190 @@ impl EditorSession {
     }
 
     fn fix_selection(&mut self) {
-        if let Some(id) = self.selection
-            && self.scene.get(id).is_none()
-        {
-            self.selection = None;
+        let mut kept = self.selected();
+        kept.retain(|id| self.scene.get(*id).is_some());
+        let active = self
+            .active
+            .filter(|id| kept.contains(id))
+            .or_else(|| kept.last().copied());
+        self.multi = kept;
+        self.active = active;
+    }
+
+    /// Applies several commands as one undo step (an edit of every
+    /// selected entity). Nothing changes if any of them fails. Returns the
+    /// IDs the commands created.
+    pub fn execute_group(
+        &mut self,
+        commands: &[Command],
+        merge_key: Option<&str>,
+    ) -> Option<Vec<EntityId>> {
+        if commands.is_empty() {
+            return Some(Vec::new());
         }
+        match self
+            .history
+            .execute_group(&mut self.scene, commands, merge_key)
+        {
+            Ok(change) => {
+                self.fix_selection();
+                Some(change.created)
+            }
+            Err(e) => {
+                self.error(format!("{}: {e}", commands[0].op()));
+                None
+            }
+        }
+    }
+
+    // ---- Selection -------------------------------------------------------
+
+    /// The active entity: the gizmo's pivot, the one the inspector shows
+    /// in full, and the last one clicked.
+    pub fn selection(&self) -> Option<EntityId> {
+        self.active
+    }
+
+    /// Every selected entity, the active one included, in the order they
+    /// were selected.
+    pub fn selected(&self) -> Vec<EntityId> {
+        match self.active {
+            None => Vec::new(),
+            Some(active) if !self.multi.contains(&active) => vec![active],
+            Some(_) => self.multi.clone(),
+        }
+    }
+
+    pub fn selection_count(&self) -> usize {
+        match self.active {
+            None => 0,
+            Some(active) if !self.multi.contains(&active) => 1,
+            Some(_) => self.multi.len(),
+        }
+    }
+
+    pub fn is_selected(&self, id: EntityId) -> bool {
+        match self.active {
+            None => false,
+            Some(active) if active == id => true,
+            Some(active) => self.multi.contains(&active) && self.multi.contains(&id),
+        }
+    }
+
+    /// Selects only `id` (or nothing); a plain click.
+    pub fn select_only(&mut self, id: Option<EntityId>) {
+        self.active = id;
+        self.multi = id.into_iter().collect();
+        self.anchor = id;
+    }
+
+    /// Adds `id` to the selection, or removes it if it is selected (a
+    /// Ctrl-click). An added entity becomes the active one.
+    pub fn toggle_selected(&mut self, id: EntityId) {
+        let mut all = self.selected();
+        if let Some(i) = all.iter().position(|s| *s == id) {
+            all.remove(i);
+            if self.active == Some(id) {
+                self.active = all.last().copied();
+            }
+        } else {
+            all.push(id);
+            self.active = Some(id);
+        }
+        self.multi = all;
+        self.anchor = Some(id);
+    }
+
+    /// Adds `ids` to the selection (or replaces it, without `keep`); the
+    /// last one becomes active unless the active one is still selected.
+    pub fn select_many(&mut self, ids: &[EntityId], keep: bool) {
+        let mut all = if keep { self.selected() } else { Vec::new() };
+        for &id in ids {
+            if !all.contains(&id) && self.scene.get(id).is_some() {
+                all.push(id);
+            }
+        }
+        let active = self
+            .active
+            .filter(|a| keep && all.contains(a))
+            .or_else(|| ids.last().copied().filter(|a| all.contains(a)))
+            .or_else(|| all.last().copied());
+        self.multi = all;
+        self.active = active;
+        if !keep || self.anchor.is_none() {
+            self.anchor = active;
+        }
+    }
+
+    /// Where a Shift-click range starts: the last plain or Ctrl click while
+    /// it is still selected, else the active entity.
+    pub fn selection_anchor(&self) -> Option<EntityId> {
+        self.anchor.filter(|a| self.is_selected(*a)).or(self.active)
+    }
+
+    /// Selects every entity in `order` from the anchor to `id` (a
+    /// Shift-click); `id` becomes active and the anchor stays. With
+    /// `keep` (Ctrl+Shift) the range is added to the selection.
+    pub fn select_range(&mut self, order: &[EntityId], id: EntityId, keep: bool) {
+        let anchor = self.active_anchor();
+        let from = anchor.and_then(|a| order.iter().position(|o| *o == a));
+        let to = order.iter().position(|o| *o == id);
+        let (Some(from), Some(to)) = (from, to) else {
+            self.select_only(Some(id));
+            return;
+        };
+        let (lo, hi) = (from.min(to), from.max(to));
+        let mut all = if keep { self.selected() } else { Vec::new() };
+        for &e in &order[lo..=hi] {
+            if !all.contains(&e) {
+                all.push(e);
+            }
+        }
+        self.multi = all;
+        self.active = Some(id);
+        self.anchor = anchor;
+    }
+
+    /// The selected entities none of whose ancestors is also selected, in
+    /// scene order: what moves, deletes or duplicates as a unit (a
+    /// selected child goes along with its selected parent).
+    pub fn selected_roots(&self) -> Vec<EntityId> {
+        let all = self.selected();
+        self.scene
+            .entities
+            .iter()
+            .filter(|e| all.contains(&e.id))
+            .filter(|e| {
+                let mut cur = e.parent;
+                for _ in 0..=copperframe_scene::scene::MAX_DEPTH {
+                    let Some(p) = cur else { return true };
+                    if all.contains(&p) {
+                        return false;
+                    }
+                    cur = self.scene.get(p).and_then(|x| x.parent);
+                }
+                true
+            })
+            .map(|e| e.id)
+            .collect()
+    }
+
+    /// The entity the gizmo is drawn on: the active one, or its topmost
+    /// selected ancestor when that is selected too (so the pivot is one of
+    /// the entities that actually move).
+    pub fn gizmo_entity(&self) -> Option<EntityId> {
+        let active = self.active?;
+        let all = self.selected();
+        let mut pivot = active;
+        let mut cur = self.scene.get(active).and_then(|e| e.parent);
+        for _ in 0..=copperframe_scene::scene::MAX_DEPTH {
+            let Some(p) = cur else { break };
+            if all.contains(&p) {
+                pivot = p;
+            }
+            cur = self.scene.get(p).and_then(|e| e.parent);
+        }
+        Some(pivot)
     }
 
     /// Saves the scene with the next revision. Refuses (without `force`) if
@@ -383,7 +633,7 @@ impl EditorSession {
         self.scene = scene;
         self.scene_path = path.to_path_buf();
         self.history.clear();
-        self.selection = None;
+        self.select_only(None);
         self.remember_scene();
         self.info(format!(
             "opened {} (revision {}, {} entities)",
@@ -761,7 +1011,7 @@ impl EditorSession {
             }),
         });
         if let Some(id) = created.and_then(|c| c.first().copied()) {
-            self.selection = Some(id);
+            self.select_only(Some(id));
         }
     }
 
@@ -790,17 +1040,51 @@ impl EditorSession {
         self.create_mesh_entity(&name, Some(MeshSource::Model { asset }), position);
     }
 
+    /// Duplicates every selected entity (with its children) as one undo
+    /// step and selects the copies.
     pub fn duplicate_selected(&mut self) {
-        let Some(id) = self.selection else { return };
-        if let Some(created) = self.execute(Command::DuplicateEntity { id, new_id: None }) {
-            self.selection = created.first().copied();
+        let roots = self.selected_roots();
+        let active = self.gizmo_entity();
+        let commands: Vec<Command> = roots
+            .iter()
+            .map(|&id| Command::DuplicateEntity { id, new_id: None })
+            .collect();
+        let Some(created) = self.execute_group(&commands, None) else {
+            return;
+        };
+        // The copies' roots: created entities whose parent is not a copy.
+        let copies: Vec<EntityId> = created
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.scene
+                    .get(*id)
+                    .and_then(|e| e.parent)
+                    .is_none_or(|p| !created.contains(&p))
+            })
+            .collect();
+        self.select_many(&copies, false);
+        // Keep the copy of the active entity active.
+        if let Some(i) = active.and_then(|a| roots.iter().position(|r| *r == a))
+            && let Some(&copy) = copies.get(i)
+        {
+            self.active = Some(copy);
+            self.anchor = Some(copy);
         }
     }
 
+    /// Deletes every selected entity (with its children) as one undo step.
     pub fn delete_selected(&mut self) {
-        let Some(id) = self.selection else { return };
-        self.execute(Command::DeleteEntity { id });
-        self.selection = None;
+        let commands: Vec<Command> = self
+            .selected_roots()
+            .into_iter()
+            .map(|id| Command::DeleteEntity { id })
+            .collect();
+        if commands.is_empty() {
+            return;
+        }
+        self.execute_group(&commands, None);
+        self.select_only(None);
     }
 }
 
@@ -844,7 +1128,7 @@ mod tests {
         s.rescan_assets();
         let asset = s.db.entries[0].id;
         s.create_primitive(PrimitiveShape::Cube, Vec3::new(0.0, 0.5, 0.0));
-        let wall = s.selection.unwrap();
+        let wall = s.selection().unwrap();
         s.execute(Command::Rename {
             id: wall,
             name: "Wall".into(),
@@ -864,15 +1148,15 @@ mod tests {
         }
         s.end_merge();
         s.add_model(asset, Vec3::new(1.0, 0.5, -1.0));
-        let crate_id = s.selection.unwrap();
+        let crate_id = s.selection().unwrap();
         s.execute(Command::SetParent {
             id: crate_id,
             parent: Some(wall),
             keep_world_transform: true,
         });
-        s.selection = Some(crate_id);
+        s.select_only(Some(crate_id));
         s.duplicate_selected();
-        let copy = s.selection.unwrap();
+        let copy = s.selection().unwrap();
         assert_ne!(copy, crate_id);
         assert!(s.is_dirty());
 
@@ -1109,6 +1393,85 @@ mod tests {
         assert!(s.delete_path("scenes").is_err(), "roots stay");
         assert!(s.create_scene_folder("assets", "x").is_err());
         drop(s);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn multi_selection_clicks_ranges_and_group_edits() {
+        let root = temp("multi");
+        Project::create(&root, "T").unwrap();
+        let mut s = EditorSession::open(&root, None, false, false).unwrap();
+        for i in 0..4 {
+            s.create_primitive(PrimitiveShape::Cube, Vec3::new(i as f32, 0.0, 0.0));
+        }
+        let ids: Vec<EntityId> = s.scene.entities.iter().map(|e| e.id).collect();
+        let n = ids.len();
+        let (a, b, c, d) = (ids[n - 4], ids[n - 3], ids[n - 2], ids[n - 1]);
+
+        // A plain click, Ctrl-clicks on and off.
+        s.select_only(Some(a));
+        s.toggle_selected(c);
+        assert_eq!(s.selected(), vec![a, c]);
+        assert_eq!(s.selection(), Some(c), "the last added is active");
+        s.toggle_selected(c);
+        assert_eq!(s.selected(), vec![a]);
+        assert_eq!(s.selection(), Some(a));
+
+        // Shift: everything between the anchor and the click, both ways.
+        s.select_only(Some(b));
+        s.select_range(&ids, d, false);
+        assert_eq!(s.selected(), vec![b, c, d]);
+        s.select_range(&ids, a, false);
+        assert_eq!(s.selected(), vec![a, b], "the anchor stays at b");
+        assert_eq!(s.selection(), Some(a));
+        assert!(s.is_selected(b) && !s.is_selected(c));
+
+        // A grouped move is one undo step.
+        let before = s.scene.clone();
+        let commands = set_axis_commands(&s.scene, &s.selected(), TransformPart::Position, 1, 2.0);
+        s.execute_group(&commands, None);
+        assert!(
+            [a, b]
+                .iter()
+                .all(|id| s.scene.get(*id).unwrap().transform.translation.y == 2.0)
+        );
+        assert_eq!(s.scene.get(b).unwrap().transform.translation.x, 1.0);
+        s.undo();
+        assert_eq!(s.scene, before);
+
+        // Duplicate and delete act on the whole selection, once each.
+        s.select_many(&[a, c], false);
+        s.duplicate_selected();
+        assert_eq!(s.scene.entities.len(), n + 2);
+        assert_eq!(s.selection_count(), 2);
+        assert!(
+            !s.is_selected(a) && !s.is_selected(c),
+            "the copies are selected"
+        );
+        s.undo();
+        assert_eq!(s.scene, before);
+        // A selected child goes along with its selected parent.
+        s.execute(Command::SetParent {
+            id: d,
+            parent: Some(c),
+            keep_world_transform: true,
+        });
+        s.select_many(&[c, d, b], false);
+        assert_eq!(s.selected_roots(), vec![b, c]);
+        let parented = s.scene.clone();
+        s.delete_selected();
+        assert_eq!(s.scene.entities.len(), n - 3);
+        assert_eq!(s.selection(), None);
+        s.undo();
+        assert_eq!(s.scene, parented);
+
+        // Undoing a creation drops the entity from the selection.
+        s.create_primitive(PrimitiveShape::Cube, Vec3::ZERO);
+        let e = s.selection().unwrap();
+        s.select_many(&[a, e], false);
+        s.undo();
+        assert_eq!(s.selected(), vec![a]);
+        assert_eq!(s.selection(), Some(a));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
