@@ -624,7 +624,7 @@ impl ProjectSettingsPanel {
             {
                 tools.new_script = Some(crate::scripting::NewScript::new(
                     &session.project,
-                    session.selection,
+                    session.selection(),
                 ));
                 self.scripts = None;
             }

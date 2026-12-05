@@ -187,6 +187,56 @@ pub fn resolve_drop(
     Some((parent, index))
 }
 
+/// The moves that drop every entity of `moving` (in scene order) at
+/// `place`, keeping their order. Entities that cannot go there (a drop into
+/// their own subtree, a moving body under a parent) are left out.
+pub fn drop_commands(
+    scene: &Scene,
+    moving: &[EntityId],
+    place: DropPlace,
+    keep_world: bool,
+) -> Vec<Command> {
+    // Dropping onto one of the moving rows themselves means nothing.
+    if let DropPlace::Before(t) | DropPlace::After(t) | DropPlace::Into(t) = place
+        && moving.contains(&t)
+    {
+        return Vec::new();
+    }
+    let mut work = scene.clone();
+    let mut commands = Vec::new();
+    let mut place = place;
+    for &id in moving {
+        let resolved = resolve_drop(&work, id, place);
+        let moved = match resolved {
+            Some((parent, index)) => {
+                let command = Command::MoveEntity {
+                    id,
+                    parent,
+                    index,
+                    keep_world_transform: keep_world,
+                };
+                let ok = copperframe_scene::apply(&mut work, &command).is_ok();
+                if ok {
+                    commands.push(command);
+                }
+                ok
+            }
+            // Already in place: still the one the next goes after.
+            None => match place {
+                DropPlace::After(t) => {
+                    work.get(id).map(|e| e.parent) == work.get(t).map(|e| e.parent)
+                }
+                _ => false,
+            },
+        };
+        // The next one goes after this one, so the order is kept.
+        if moved && let DropPlace::After(_) = place {
+            place = DropPlace::After(id);
+        }
+    }
+    commands
+}
+
 /// The panel's state, kept in `UiState`.
 #[derive(Debug, Default)]
 pub struct HierarchyPanel {
@@ -232,12 +282,12 @@ impl HierarchyPanel {
         let rows = visible_rows(&session.scene, &self.collapsed, &self.search);
         // A selection made elsewhere: open its parents and scroll to it.
         let mut scroll_to = None;
-        if session.selection != self.last_selection {
-            if let Some(id) = session.selection {
+        if session.selection() != self.last_selection {
+            if let Some(id) = session.selection() {
                 self.reveal(&session.scene, id);
                 scroll_to = Some(id);
             }
-            self.last_selection = session.selection;
+            self.last_selection = session.selection();
         }
         let rows = if scroll_to.is_some() {
             visible_rows(&session.scene, &self.collapsed, &self.search)
@@ -249,6 +299,7 @@ impl HierarchyPanel {
         if hovered_panel && self.renaming.is_none() && !ui.ctx().egui_wants_keyboard_input() {
             self.keyboard(ui, session, &rows);
         }
+        let order: Vec<EntityId> = rows.iter().map(|r| r.id).collect();
 
         let mut drop: Option<(EntityId, DropPlace)> = None;
         egui::ScrollArea::vertical()
@@ -279,7 +330,7 @@ impl HierarchyPanel {
                         Pos2::new(left, top + i as f32 * ROW_H),
                         vec2(width, ROW_H),
                     );
-                    if let Some(d) = self.row(ui, session, camera, rect, i, row, dragging) {
+                    if let Some(d) = self.row(ui, session, camera, rect, i, row, &order, dragging) {
                         drop = Some(d);
                     }
                 }
@@ -294,7 +345,7 @@ impl HierarchyPanel {
                 );
                 let response = ui.interact(rest, ui.scope_id().with("rest"), Sense::click());
                 if response.clicked() {
-                    session.selection = None;
+                    session.select_only(None);
                 }
                 response.context_menu(|ui| create_menu(ui, session, camera, None));
                 if let Some(d) = dragging {
@@ -327,20 +378,29 @@ impl HierarchyPanel {
                 }
             });
 
-        if let Some((dragged, place)) = drop
-            && let Some((parent, index)) = resolve_drop(&session.scene, dragged, place)
-        {
-            if let Some(p) = parent {
-                self.collapsed.remove(&p);
+        if let Some((dragged, place)) = drop {
+            // Dragging a selected row moves the whole selection.
+            let moving = if session.is_selected(dragged) {
+                session.selected_roots()
+            } else {
+                vec![dragged]
+            };
+            let commands = drop_commands(&session.scene, &moving, place, keep_world);
+            if !commands.is_empty() {
+                for c in &commands {
+                    if let Command::MoveEntity {
+                        parent: Some(p), ..
+                    } = c
+                    {
+                        self.collapsed.remove(p);
+                    }
+                }
+                session.execute_group(&commands, None);
+                if !session.is_selected(dragged) {
+                    session.select_only(Some(dragged));
+                }
+                self.last_selection = session.selection();
             }
-            session.execute(Command::MoveEntity {
-                id: dragged,
-                parent,
-                index,
-                keep_world_transform: keep_world,
-            });
-            session.selection = Some(dragged);
-            self.last_selection = Some(dragged);
         }
     }
 
@@ -411,15 +471,27 @@ impl HierarchyPanel {
     /// Arrow keys move the selection and open or close parents; F2 renames.
     fn keyboard(&mut self, ui: &egui::Ui, session: &mut EditorSession, rows: &[Row]) {
         let pressed = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+        let shifted = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, k));
         let at = session
-            .selection
+            .selection()
             .and_then(|s| rows.iter().position(|r| r.id == s));
-        if pressed(Key::ArrowDown) {
-            let next = at.map_or(0, |i| (i + 1).min(rows.len().saturating_sub(1)));
-            session.selection = rows.get(next).map(|r| r.id);
+        let order: Vec<EntityId> = rows.iter().map(|r| r.id).collect();
+        let down = at.map_or(0, |i| (i + 1).min(rows.len().saturating_sub(1)));
+        let up = at.map_or(0, |i| i.saturating_sub(1));
+        // Shift first: a plain arrow also matches with Shift held.
+        if shifted(Key::ArrowDown) {
+            // Shift+arrows grow or shrink the range from the anchor.
+            if let Some(r) = rows.get(down) {
+                session.select_range(&order, r.id, false);
+            }
+        } else if shifted(Key::ArrowUp) {
+            if let Some(r) = rows.get(up) {
+                session.select_range(&order, r.id, false);
+            }
+        } else if pressed(Key::ArrowDown) {
+            session.select_only(rows.get(down).map(|r| r.id));
         } else if pressed(Key::ArrowUp) {
-            let next = at.map_or(0, |i| i.saturating_sub(1));
-            session.selection = rows.get(next).map(|r| r.id);
+            session.select_only(rows.get(up).map(|r| r.id));
         } else if let Some(i) = at {
             let row = &rows[i];
             if pressed(Key::ArrowRight) && row.has_children {
@@ -428,14 +500,14 @@ impl HierarchyPanel {
                 if row.has_children && row.expanded {
                     self.collapsed.insert(row.id);
                 } else if let Some(p) = session.scene.get(row.id).and_then(|e| e.parent) {
-                    session.selection = Some(p);
+                    session.select_only(Some(p));
                 }
             } else if pressed(Key::F2) {
                 self.start_rename(session, row.id);
             }
         }
         // Keep the panel's own moves from scrolling as if made elsewhere.
-        if session.selection != self.last_selection {
+        if session.selection() != self.last_selection {
             self.last_selection = None;
         }
     }
@@ -457,6 +529,7 @@ impl HierarchyPanel {
         rect: Rect,
         index: usize,
         row: &Row,
+        order: &[EntityId],
         dragging: Option<EntityId>,
     ) -> Option<(EntityId, DropPlace)> {
         let id = row.id;
@@ -472,7 +545,8 @@ impl HierarchyPanel {
             ui.scope_id().with(("row", id)),
             Sense::click_and_drag(),
         );
-        let selected = session.selection == Some(id);
+        let selected = session.is_selected(id);
+        let active = session.selection() == Some(id);
         let fill = if selected {
             theme::ROW_SELECTED
         } else if response.hovered() && dragging.is_none() {
@@ -482,7 +556,7 @@ impl HierarchyPanel {
         };
         let painter = ui.painter_at(rect.intersect(ui.clip_rect()));
         painter.rect_filled(rect, 0.0, fill);
-        if selected {
+        if active {
             painter.rect_filled(
                 Rect::from_min_size(rect.min, vec2(2.0, rect.height())),
                 0.0,
@@ -559,8 +633,17 @@ impl HierarchyPanel {
             if on_arrow && row.has_children {
                 self.toggle(id);
             } else {
-                session.selection = Some(id);
-                self.last_selection = Some(id);
+                // Ctrl toggles one row, Shift selects the rows between the
+                // anchor and this one (Ctrl+Shift adds that range).
+                let m = ui.input(|i| i.modifiers);
+                if m.shift {
+                    session.select_range(order, id, m.command);
+                } else if m.command {
+                    session.toggle_selected(id);
+                } else {
+                    session.select_only(Some(id));
+                }
+                self.last_selection = session.selection();
             }
         }
         if response.double_clicked() && !renaming {
@@ -575,15 +658,23 @@ impl HierarchyPanel {
             response.dnd_set_drag_payload(HierarchyDrag(id));
         }
         response.context_menu(|ui| {
-            session.selection = Some(id);
-            self.last_selection = Some(id);
-            if ui.button("Rename   F2").clicked() {
+            // Right-clicking inside the selection keeps it; elsewhere the
+            // row becomes the selection.
+            if !session.is_selected(id) {
+                session.select_only(Some(id));
+            }
+            self.last_selection = session.selection();
+            let several = session.selection_count() > 1;
+            if ui
+                .add_enabled(!several, egui::Button::new("Rename   F2"))
+                .clicked()
+            {
                 self.start_rename(session, id);
                 ui.close();
             }
             if ui.button("Duplicate   Ctrl+D").clicked() {
                 session.duplicate_selected();
-                self.last_selection = session.selection;
+                self.last_selection = session.selection();
                 ui.close();
             }
             if ui.button("Delete   Del").clicked() {
@@ -595,17 +686,28 @@ impl HierarchyPanel {
                 create_menu(ui, session, camera, Some(id));
                 self.collapsed.remove(&id);
             });
-            let parented = session.scene.get(id).is_some_and(|e| e.parent.is_some());
+            let parented: Vec<EntityId> = session
+                .selected_roots()
+                .into_iter()
+                .filter(|e| session.scene.get(*e).is_some_and(|e| e.parent.is_some()))
+                .collect();
             if ui
-                .add_enabled(parented, egui::Button::new("Move to scene root"))
+                .add_enabled(
+                    !parented.is_empty(),
+                    egui::Button::new("Move to scene root"),
+                )
                 .clicked()
             {
-                session.execute(Command::MoveEntity {
-                    id,
-                    parent: None,
-                    index: usize::MAX,
-                    keep_world_transform: true,
-                });
+                let commands: Vec<Command> = parented
+                    .into_iter()
+                    .map(|id| Command::MoveEntity {
+                        id,
+                        parent: None,
+                        index: usize::MAX,
+                        keep_world_transform: true,
+                    })
+                    .collect();
+                session.execute_group(&commands, None);
                 ui.close();
             }
             ui.separator();
@@ -674,11 +776,14 @@ fn drag_label(ui: &egui::Ui, session: &EditorSession, id: EntityId) {
         egui::Order::Tooltip,
         egui::Id::unique("hierarchy-drag"),
     ));
-    let galley = painter.layout_no_wrap(
-        e.name.clone(),
-        egui::TextStyle::Body.resolve(ui.style()),
-        theme::TEXT,
-    );
+    let n = session.selected_roots().len();
+    let text = if session.is_selected(id) && n > 1 {
+        format!("{n} objects")
+    } else {
+        e.name.clone()
+    };
+    let galley =
+        painter.layout_no_wrap(text, egui::TextStyle::Body.resolve(ui.style()), theme::TEXT);
     let rect = Rect::from_min_size(p + vec2(14.0, 4.0), galley.size() + vec2(10.0, 4.0));
     painter.rect_filled(rect, 3.0, theme::WELL.gamma_multiply(0.9));
     painter.rect_stroke(
@@ -739,7 +844,7 @@ pub fn create_menu(
             mesh,
         });
         if let Some(id) = created.and_then(|c| c.first().copied()) {
-            session.selection = Some(id);
+            session.select_only(Some(id));
         }
     };
     if ui.button("Empty").clicked() {
@@ -860,6 +965,33 @@ mod tests {
         .unwrap();
         let rows = visible_rows(&s, &HashSet::new(), "");
         assert_eq!(ids(&rows), [a, b, a1, deep, a2]);
+    }
+
+    #[test]
+    fn dropping_several_rows_keeps_their_order() {
+        let (s, [a, a1, deep, a2, b]) = scene();
+        // Room's children before the door, in their own order.
+        let cmds = drop_commands(&s, &[a1, a2], DropPlace::Before(b), true);
+        let mut t = s.clone();
+        for c in &cmds {
+            apply(&mut t, c).unwrap();
+        }
+        let rows = visible_rows(&t, &HashSet::new(), "");
+        assert_eq!(ids(&rows), [a, a1, deep, a2, b]);
+        assert!(t.get(a1).unwrap().parent.is_none() && t.get(a2).unwrap().parent.is_none());
+        // After a row: still in order, not reversed.
+        let cmds = drop_commands(&s, &[a1, a2], DropPlace::After(b), true);
+        let mut t = s.clone();
+        for c in &cmds {
+            apply(&mut t, c).unwrap();
+        }
+        let rows = visible_rows(&t, &HashSet::new(), "");
+        assert_eq!(ids(&rows), [a, b, a1, deep, a2]);
+        // Onto one of the dragged rows, or into their own subtree: nothing
+        // for that row.
+        assert!(drop_commands(&s, &[a1, b], DropPlace::Into(a1), true).is_empty());
+        let cmds = drop_commands(&s, &[a, b], DropPlace::Into(deep), true);
+        assert_eq!(cmds.len(), 1, "only the door can go under the lamp");
     }
 
     #[test]

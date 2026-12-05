@@ -30,7 +30,7 @@ use crate::hub::{self, RecentProject};
 use crate::project_settings::ProjectSettingsPanel;
 use crate::reporting::Reporting;
 use crate::session::{
-    EditorSession, LogLevel, SCENE_SUFFIX, SaveOutcome, SceneTemplate, scene_stem,
+    EditorSession, LogLevel, SCENE_SUFFIX, SaveOutcome, SceneTemplate, TransformPart, scene_stem,
 };
 use crate::viewport::{EditorCamera, snap};
 use crate::viewport_panel::{self, GizmoDrag};
@@ -117,6 +117,11 @@ pub struct UiState {
     keep_world_on_reparent: bool,
     name_buffer: Option<(EntityId, String)>,
     pub(crate) drag: Option<GizmoDrag>,
+    /// The other selected entities that follow a gizmo drag, as they were
+    /// when it started.
+    pub(crate) drag_group: Vec<crate::viewport_panel::GroupStart>,
+    /// Where a box selection in the viewport started (points).
+    pub(crate) marquee: Option<egui::Pos2>,
     /// The viewport camera is being flown (right mouse held).
     pub(crate) camera_active: bool,
     /// An action waiting for "save or discard?" (unsaved changes).
@@ -148,6 +153,8 @@ impl Default for UiState {
             keep_world_on_reparent: true,
             name_buffer: None,
             drag: None,
+            drag_group: Vec::new(),
+            marquee: None,
             camera_active: false,
             confirm: None,
             conflict: None,
@@ -492,6 +499,10 @@ fn shortcuts(
     if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::D))) {
         session.duplicate_selected();
     }
+    if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::A))) {
+        let all: Vec<EntityId> = session.scene.entities.iter().map(|e| e.id).collect();
+        session.select_many(&all, false);
+    }
     if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete)) {
         session.delete_selected();
     }
@@ -595,12 +606,22 @@ fn menu_bar(
                 session.redo();
             }
             ui.separator();
-            let has = session.selection.is_some();
+            let has = session.selection().is_some();
             if ui.add_enabled(has, egui::Button::new("Duplicate   Ctrl+D")).clicked() {
                 session.duplicate_selected();
             }
             if ui.add_enabled(has, egui::Button::new("Delete   Del")).clicked() {
                 session.delete_selected();
+            }
+            if ui
+                .add_enabled(
+                    !session.scene.entities.is_empty(),
+                    egui::Button::new("Select all   Ctrl+A"),
+                )
+                .clicked()
+            {
+                let all: Vec<EntityId> = session.scene.entities.iter().map(|e| e.id).collect();
+                session.select_many(&all, false);
             }
         });
         ui.menu_button("Create", |ui| {
@@ -645,7 +666,7 @@ fn menu_bar(
             {
                 tools.new_script = Some(crate::scripting::NewScript::new(
                     &session.project,
-                    session.selection,
+                    session.selection(),
                 ));
             }
             let n = tools.problems.len();
@@ -662,7 +683,9 @@ fn menu_bar(
         ui.menu_button("Window", |ui| window_menu(ui, state));
         ui.menu_button("Help", |ui| {
             ui.label(
-                "Viewport: left click selects. Q moves, W rotates, E scales: drag the handles.\n\
+                "Viewport: left click selects, Ctrl+click toggles, Shift+click adds, drag a box to\n\
+                 select several. Q moves, W rotates, E scales: drag the handles.\n\
+                 Hierarchy: Ctrl+click toggles a row, Shift+click selects a range. Ctrl+A selects all.\n\
                  F frames the selection. Hold V to drag a vertex onto another model's vertex.\n\
                  Hold the right mouse button to look; WASD/QE fly while held, Shift is faster;\n\
                  the wheel moves forward/back.\n\
@@ -1025,10 +1048,14 @@ fn inspector(
     resources: &SceneResources,
     tools: &mut GameTools,
 ) {
-    let Some(id) = session.selection else {
+    let Some(id) = session.selection() else {
         ui.label("Nothing selected. Scene-wide options are in Scene settings.");
         return;
     };
+    if session.selection_count() > 1 {
+        multi_inspector(ui, session, state);
+        return;
+    }
     let Some(entity) = session.scene.get(id).cloned() else {
         return;
     };
@@ -1098,6 +1125,142 @@ fn inspector(
     transform_editor(ui, session, state, id);
     ui.separator();
     components::components(ui, session, resources, tools, id);
+}
+
+/// The inspector with several entities selected: their shared transform
+/// (an edited axis is set on all of them) and the list of what is selected.
+fn multi_inspector(ui: &mut egui::Ui, session: &mut EditorSession, state: &UiState) {
+    let ids = session.selected();
+    let active = session.selection();
+    ui.label(egui::RichText::new(format!("{} objects selected", ids.len())).strong());
+    ui.label(
+        egui::RichText::new(
+            "Editing an axis sets it on every selected object. \
+             Select one object to edit its name, parent and components.",
+        )
+        .small()
+        .color(theme::TEXT_DIM),
+    );
+    ui.separator();
+
+    let transforms: Vec<copperframe_scene::Transform> = ids
+        .iter()
+        .filter_map(|id| session.scene.get(*id).map(|e| e.transform))
+        .collect();
+    let Some(first) = active
+        .and_then(|a| session.scene.get(a))
+        .map(|e| e.transform)
+        .or_else(|| transforms.first().copied())
+    else {
+        return;
+    };
+    let step = |s: f32| state.prefs.grid_snap.then_some(s);
+    let mut edit: Option<(TransformPart, usize, f32)> = None;
+    let mut finished = false;
+    egui::Grid::new("multi-transform")
+        .num_columns(1)
+        .show(ui, |ui| {
+            for (part, label, speed, snap_step) in [
+                (
+                    TransformPart::Position,
+                    "Position",
+                    0.01,
+                    step(state.prefs.snap_translate),
+                ),
+                (
+                    TransformPart::Rotation,
+                    "Rotation°",
+                    0.5,
+                    step(state.prefs.snap_rotate),
+                ),
+                (
+                    TransformPart::Scale,
+                    "Scale",
+                    0.01,
+                    step(state.prefs.snap_scale),
+                ),
+            ] {
+                let shown = part.values(&first);
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    for axis in 0..3 {
+                        // Values that differ between the objects are marked.
+                        let mixed = transforms
+                            .iter()
+                            .any(|t| (part.values(t)[axis] - shown[axis]).abs() > 1e-4);
+                        let name = ["x", "y", "z"][axis];
+                        let mut v = shown[axis];
+                        let r = ui
+                            .add(
+                                egui::DragValue::new(&mut v)
+                                    .speed(speed)
+                                    .prefix(if mixed {
+                                        format!("{name}~ ")
+                                    } else {
+                                        format!("{name} ")
+                                    })
+                                    .max_decimals(3),
+                            )
+                            .on_hover_text(if mixed {
+                                "The selected objects differ here; this shows the active one"
+                            } else {
+                                "The same on every selected object"
+                            });
+                        if r.changed() {
+                            if let Some(s) = snap_step {
+                                v = snap(v, s);
+                            }
+                            edit = Some((part, axis, v));
+                        }
+                        finished |= r.drag_stopped() || r.lost_focus();
+                    }
+                });
+                ui.end_row();
+            }
+        });
+    if let Some((part, axis, value)) = edit {
+        let commands = crate::session::set_axis_commands(&session.scene, &ids, part, axis, value);
+        session.execute_group(&commands, Some("inspector-transform:multi"));
+    }
+    if finished {
+        session.end_merge();
+    }
+
+    ui.separator();
+    ui.horizontal(|ui| {
+        if ui.button("Duplicate").on_hover_text("Ctrl+D").clicked() {
+            session.duplicate_selected();
+        }
+        if ui.button("Delete").on_hover_text("Del").clicked() {
+            session.delete_selected();
+        }
+    });
+    ui.separator();
+    egui::CollapsingHeader::new("Selected")
+        .default_open(true)
+        .show(ui, |ui| {
+            let mut pick = None;
+            for id in &ids {
+                let Some(e) = session.scene.get(*id) else {
+                    continue;
+                };
+                let name = if e.name.is_empty() {
+                    "(unnamed)"
+                } else {
+                    e.name.as_str()
+                };
+                if ui
+                    .selectable_label(Some(*id) == active, name)
+                    .on_hover_text("Select only this object")
+                    .clicked()
+                {
+                    pick = Some(*id);
+                }
+            }
+            if let Some(id) = pick {
+                session.select_only(Some(id));
+            }
+        });
 }
 
 fn transform_editor(ui: &mut egui::Ui, session: &mut EditorSession, state: &UiState, id: EntityId) {
