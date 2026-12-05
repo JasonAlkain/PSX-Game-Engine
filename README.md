@@ -4,7 +4,25 @@
 
 # Copperframe Engine
 
-[![Docs](https://github.com/JasonAlkain/PSX-Game-Engine/actions/workflows/docs.yml/badge.svg)](https://github.com/JasonAlkain/PSX-Game-Engine/actions/workflows/docs.yml)
+<p align="center">
+  <a href="https://github.com/JasonAlkain/PSX-Game-Engine/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/JasonAlkain/PSX-Game-Engine?include_prereleases&label=release&color=b87333"></a>
+  <a href="https://github.com/JasonAlkain/PSX-Game-Engine/blob/main/Cargo.toml"><img alt="Version on main" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FJasonAlkain%2FPSX-Game-Engine%2Fmain%2FCargo.toml&query=%24.workspace.package.version&prefix=v&label=main&color=b87333"></a>
+  <a href="https://github.com/JasonAlkain/PSX-Game-Engine/blob/testing/Cargo.toml"><img alt="Version on testing" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FJasonAlkain%2FPSX-Game-Engine%2Ftesting%2FCargo.toml&query=%24.workspace.package.version&prefix=v&label=testing&color=b87333"></a>
+  <a href="docs/ROADMAP.md"><img alt="Milestones: 6 of 6" src="https://img.shields.io/badge/milestones-6%2F6-brightgreen"></a>
+  <a href="https://allyn-david.itch.io/copperframe-engine"><img alt="Download on itch.io" src="https://img.shields.io/badge/itch.io-download-fa5c5c?logo=itchdotio&logoColor=white"></a>
+  <br>
+  <a href="https://github.com/JasonAlkain/PSX-Game-Engine/actions/workflows/ci.yml?query=branch%3Amain"><img alt="CI on main" src="https://github.com/JasonAlkain/PSX-Game-Engine/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/JasonAlkain/PSX-Game-Engine/actions/workflows/ci.yml?query=branch%3Atesting"><img alt="CI on testing" src="https://img.shields.io/github/actions/workflow/status/JasonAlkain/PSX-Game-Engine/ci.yml?branch=testing&label=CI%20(testing)"></a>
+  <a href="https://github.com/JasonAlkain/PSX-Game-Engine/actions/workflows/docs.yml"><img alt="Docs" src="https://github.com/JasonAlkain/PSX-Game-Engine/actions/workflows/docs.yml/badge.svg"></a>
+  <a href="https://jasonalkain.github.io/PSX-Game-Engine/"><img alt="Wiki" src="https://img.shields.io/badge/docs-wiki-blue?logo=mdbook"></a>
+  <br>
+  <a href="https://github.com/JasonAlkain/PSX-Game-Engine/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/JasonAlkain/PSX-Game-Engine/main"></a>
+  <a href="https://github.com/JasonAlkain/PSX-Game-Engine/issues"><img alt="Open issues" src="https://img.shields.io/github/issues/JasonAlkain/PSX-Game-Engine"></a>
+  <a href="https://github.com/JasonAlkain/PSX-Game-Engine/pulls"><img alt="Open pull requests" src="https://img.shields.io/github/issues-pr/JasonAlkain/PSX-Game-Engine"></a>
+  <a href="rust-toolchain.toml"><img alt="Rust 1.97" src="https://img.shields.io/badge/rust-1.97-orange?logo=rust"></a>
+  <a href="https://wgpu.rs"><img alt="wgpu 30" src="https://img.shields.io/badge/wgpu-30-4b7bec"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/JasonAlkain/PSX-Game-Engine"></a>
+</p>
 
 A Rust game engine for making original 3D games with PlayStation 1 and
 PlayStation 2-inspired visuals on modern PCs. It is not an emulator or a

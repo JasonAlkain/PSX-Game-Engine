@@ -1,6 +1,15 @@
 # Status
 
-Last updated: 2026-12-05 (multi-selection in the editor: Ctrl-click, Shift-click ranges, box select, group gizmo/duplicate/delete/inspector; game view fills the window at any size; HUD text and images, dialogue boxes, pixel font, Game UI settings; free mouse cursor, fixed views and clickable things, Seated point-and-click template; Assets panel manages scripts, folders, data files and deletes; scripting language chosen in the New project form; C# gameplay scripting on .NET 10, one script API for Lua and C#; scripts in the editor: Problems panel, Scripting settings, New Lua script; Lua gameplay scripting; Play mode pause, resume and step; audio mixer and sound preview; project look shared by scenes; scene workflow: new/save as/rename/move/delete; hierarchy search, collapse and drag-and-drop; project settings panel; dockable editor panels, toolbar, snapping, asset browser; editor-only workflow: project hub, automatic asset import, Build menu; crash and bug reporting; renamed to Copperframe Engine; Milestone 6: hardening and platform evidence; all six milestones implemented, Windows 11 automated checks run on 2026-11-05, hand checks outstanding).
+Last updated: 2026-12-05 (README progress badges; multi-selection in the editor: Ctrl-click, Shift-click ranges, box select, group gizmo/duplicate/delete/inspector; game view fills the window at any size; HUD text and images, dialogue boxes, pixel font, Game UI settings; free mouse cursor, fixed views and clickable things, Seated point-and-click template; Assets panel manages scripts, folders, data files and deletes; scripting language chosen in the New project form; C# gameplay scripting on .NET 10, one script API for Lua and C#; scripts in the editor: Problems panel, Scripting settings, New Lua script; Lua gameplay scripting; Play mode pause, resume and step; audio mixer and sound preview; project look shared by scenes; scene workflow: new/save as/rename/move/delete; hierarchy search, collapse and drag-and-drop; project settings panel; dockable editor panels, toolbar, snapping, asset browser; editor-only workflow: project hub, automatic asset import, Build menu; crash and bug reporting; renamed to Copperframe Engine; Milestone 6: hardening and platform evidence; all six milestones implemented, Windows 11 automated checks run on 2026-11-05, hand checks outstanding).
+
+## README progress badges (2026-12-05, v0.18.1)
+
+The README shows three rows of badges under the header: latest itch.io
+release, the version in `Cargo.toml` on `main` and on `testing`, milestones
+(6/6, a static badge to edit by hand), an itch.io download link; CI on
+`main` and `testing`, the docs build and a wiki link; last commit, open
+issues and pull requests, Rust 1.97, wgpu 30 and the MIT licence. CI now
+also runs on pushes to `testing` so its badge has a result to show.
 
 ## Select several entities (2026-12-05, v0.18.0)
 
