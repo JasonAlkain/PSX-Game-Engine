@@ -489,7 +489,7 @@ impl EditorSession {
     /// Shift-click); `id` becomes active and the anchor stays. With
     /// `keep` (Ctrl+Shift) the range is added to the selection.
     pub fn select_range(&mut self, order: &[EntityId], id: EntityId, keep: bool) {
-        let anchor = self.active_anchor();
+        let anchor = self.selection_anchor();
         let from = anchor.and_then(|a| order.iter().position(|o| *o == a));
         let to = order.iter().position(|o| *o == id);
         let (Some(from), Some(to)) = (from, to) else {
